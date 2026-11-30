@@ -122,6 +122,8 @@ numaraları kullanıcının okumasıdır; Claude şartnameyi kendisi okumadı. B
   doğrular, **şifrelemez**.
 - "Eve dön" (RTL) görevin bir adımı olarak kullanılabilir; yalnızca kumanda kaybı eylemi olamaz.
 
+**Bağlayıcılık özeti (kullanıcının 2026 şartnamesi okuması, 30.11):** Serbest Görev'de helikopteri **bağlayan**: fail-safe en geç 5 sn, döner kanat maddesi esas (yarım gazla kontrollü iniş, RTL yok; LAND'in kabulü kesin değil); hakem komutuyla gaz kesme (TX12 anahtarının yeterliliği yazmıyor); kumanda bağlantısında uçtan uca şifreleme (ELRS'in kabulü yazmıyor); 2 sn'de kesen entegre güç anahtarı; stick ile arm/disarm. **Açıkça yazılmayan:** telemetri şifrelemesi (9.4 Sabit/Döner Kanat **kategorileri** için; araç döner kanat sayılsa da kategori Serbest Görev), WPA2/WPA3. Telemetriden komut gönderileceği için yine sorulur. Tanımlar bölümü "birden fazla rotor" ile başlıyor ama helikopteri döner kanat örneği sayıyor: tek ana rotorlu helikopterin döner kanat sayıldığı teyit ettirilir (soru 6).
+
 **`iha@tubitak.gov.tr`'ye sorulacaklar:**
 
 1. Serbest Görev'de tek rotorlu helikopterde gaz rotor devrini sabit tutuyor, iniş hatveyle
@@ -135,6 +137,8 @@ numaraları kullanıcının okumasıdır; Claude şartnameyi kendisi okumadı. B
    kabul edilen sistemlere örnek verebilir misiniz?
 5. Telemetri şifrelemesi gerekiyorsa, helikopter ile yer bilgisayarı arasındaki WiFi bağlantısının
    WPA2/WPA3 ile şifrelenmesi yeterli sayılır mı?
+6. Tek ana rotorlu (kuyruk rotorlu) helikopter, fail-safe şartları açısından döner kanat İHA sayılır
+   mı? (Tanım "birden fazla rotor" ile başlıyor, örneklerde helikopter geçiyor.)
 
 **Şifreli telemetri gerekirse değişecekler (30.11 değerlendirmesi):** yalnızca telemetri modülü
 (hava modülü, gerekirse USB yer modemi). Uçuş kartı, kumanda, görüntü hattı ve yazılım değişmez
@@ -144,6 +148,29 @@ olmalı (868 MHz genelde uygun, 915 MHz değil; BTK), ağırlık ve güç bütç
 port. Kumanda + telemetri + görüntü tek kutuda sistemler iki sorunu birden çözebilir ama görüntü
 dijitale geçer ve görüntü işlemenin uyarlanması gerekir. Cevap gelene kadar telemetri ve kumanda
 parçası alınmaz.
+
+## 3b. Yarışma şartları için yapılacaklar (30.11.2026)
+
+| İş | Durum | Not |
+| --- | --- | --- |
+| Kumanda kaybında LAND (RTL değil), en geç 5 sn | Yapılacak (SITL'de şu an RTL) | Yeterli sayılacağı TÜBİTAK cevabına bağlı (soru 1, 6) |
+| TX12'de gaz kesme anahtarı | Yapılacak | Kabulü belli değil (soru 2) |
+| Stick ile arm/disarm | Var, korunacak | Simülatörde denendi |
+| WiFi-Link'te WPA2/WPA3 ve güçlü parola | Modül destekliyorsa açılacak | Şartı karşıladığı belli değil (soru 3, 5) |
+| Kart üstündeki Bluetooth | Kapatılacak, kapandığı denetlenecek | Bölüm 8a |
+| Lua betiği | **İsteğe bağlı**, aşağıdaki kurallarla | |
+
+**Lua kuralları:**
+- Yalnızca net bir ihtiyaç varsa (ör. yer istasyonu bağlantısı kopunca helikopterin üstünde
+  çalışması gereken bir mantık). "Olsun diye" eklenmez; her ek kod yeni hata riskidir.
+- Önce yalnızca SITL'de küçük bir betikle denenir; ihtiyaç kanıtlanır ve testler geçerse gerçek
+  karta alınır.
+- **Özel fail-safe inişi için TÜBİTAK cevabı gelmeden kullanılmaz.**
+- Betik uçuş kartının içinde çalıştığı için bölüm 3'teki kurallar onun için de geçerlidir: doğrudan
+  servo/motor çıkışı ve RC override yok, izinli işler beyaz listeyle sınırlı, pilot her zaman üstün.
+- Betik, testleri ve geçmişi bu depoda tutulur (özgün çalışmanın belgesi; puan garantisi değildir).
+
+**Test sırası:** önce simülasyon, sonra rotor kanatları sökülü gerçek araç, sonra bağlı (tether) uçuş.
 
 ## 4. Proje yapısı
 
@@ -297,12 +324,17 @@ Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.
 
 - **Şifreli kumanda bağlantısı** (bölüm 3a): ELRS uygun mu, değilse hangi sistem. Parça alımından
   önce çözülmeli.
-- Bölüm 3a'daki 5 sorunun TÜBİTAK cevabı (yarım gaz, gaz kesme, telemetri şifreleme, ELRS, WiFi).
+- Bölüm 3a'daki 6 sorunun TÜBİTAK cevabı (yarım gaz, gaz kesme, telemetri şifreleme, ELRS, WiFi,
+  tek rotorlu helikopterin döner kanat sayılması).
 - WiFi-Link'in tam modeli (kullanıcıdan; şifreleme desteğine bakılacak).
   Telemetri cevabı mimariyi değiştirebilir (görev mantığı helikoptere taşınır).
 - Entegre güç anahtarının seçimi (helikopter akımı, 2 sn kesme).
-- Kamera montaj açısı: "en iyi açı bulunmalı" (kullanıcı). Görüş açısı, irtifa ve hedef boyutuna göre
-  hesaplanacak, sonra uçuşla denenecek; Caddx Ant'ın görüş açısı üretici belgesinden alınacak.
+- Kamera montaj açısı: "en iyi açı bulunmalı" (kullanıcı). İlk hesap (`tools/kamera_acisi.py`, 30.11):
+  Caddx Ant 165° balık gözüyle 0,5 m'lik insan yalnızca ~10 m eğik mesafeye kadar 16 piksel,
+  ~16 m'ye kadar 10 piksel kalıyor. Bu yüzden asıl sınır açı değil irtifa: insan aramada
+  ≤10 m ve aşağı (75-90°) bakış. Daha dar lens (ör. 3,6 mm) menzili ~1,7 katına çıkarır ama
+  görülen alan daralır. Varsayımlar doğrulanmadı: görüş açısı (tek satıcı), 16 piksel eşiği
+  (görüntü işleme verisiyle ölçülecek), analog bulanıklık hesapta yok.
 - Helikopterin kütlesi, rotor çapı, uçuş süresi, batarya; SITL'de varsayılan heli modeli kullanılır.
 - Kameranın görüş açısı ve montaj açısı; yakalama kartının modeli.
 - WiFi-Link menzili ve gecikmesi; yer istasyonu kaybında hangi failsafe seçileceği.

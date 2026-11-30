@@ -60,6 +60,18 @@ göndermeden `2` koduyla çıkar. Görev yazılımı bu aracı kullanmaz.
 Çıkış kodları: `0` bütün uçuşlar başarılı, `1` en az bir uçuş başarısız (araç inmeye çalışır), `2`
 bağlantı ya da güvenlik reddi.
 
+## Kamera açısı hesabı
+
+[tools/kamera_acisi.py](tools/kamera_acisi.py) lens, irtifa ve eğime göre bir insanın görüntüde kaç
+piksel kaldığını ve yerde hangi şeridin görüldüğünü tablo olarak verir.
+
+```powershell
+.\.venv\Scripts\python.exe tools\kamera_acisi.py
+.\.venv\Scripts\python.exe tools\kamera_acisi.py --irtifa 5 10 --min-piksel 10
+```
+
+Varsayımlar (165° görüş açısı, 16 piksel eşiği) **doğrulanmadı**; analog bulanıklık hesapta yoktur.
+
 ## Kontroller
 
 ```powershell
