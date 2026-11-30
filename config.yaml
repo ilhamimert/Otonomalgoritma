@@ -1,0 +1,20 @@
+# Görev yazılımı ayarları. Değerler açılışta doğrulanır.
+
+connection:
+  # Yalnızca bu bilgisayardaki simülatör: tcp:127.0.0.1:<port>
+  # 5760 ilk bağlantı içindir; 5762/5763 ancak 5760'a biri bağlandıktan sonra açılır.
+  address: "tcp:127.0.0.1:5760"
+  heartbeat_timeout_s: 3.0      # bu süre heartbeat gelmezse bağlantı kopmuş sayılır
+  connect_timeout_s: 10.0       # bağlanınca ilk heartbeat bu sürede gelmezse yeniden denenir
+  reconnect_delay_s: 2.0        # denemeler arası bekleme
+  request_interval_s: 10.0      # telemetri isteği bu aralıkla yinelenir (kart yeniden açılırsa)
+
+telemetry:
+  rate_hz: 4.0                  # istenen konum/durum mesajı hızı
+  stale_after_s: 2.0            # bu süreden eski bilgi "bilinmiyor" sayılır
+
+display:
+  interval_s: 1.0               # durum satırı aralığı
+
+logging:
+  level: INFO                   # DEBUG | INFO | WARNING | ERROR

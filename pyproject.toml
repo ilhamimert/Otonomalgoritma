@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "suyla-autonomy"
 version = "0.1.0"
@@ -5,10 +9,14 @@ description = "SUYLA otonom uçuş görev yazılımı (ArduPilot üstünde)"
 requires-python = ">=3.11"
 dependencies = [
     "pymavlink>=2.4.50",  # ArduPilot'un MAVLink kütüphanesi
+    "PyYAML>=6.0",  # config.yaml
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9", "ruff>=0.17", "mypy>=2.4"]
+dev = ["pytest>=9", "ruff>=0.17", "mypy>=2.4", "types-PyYAML"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.ruff]
 line-length = 100
@@ -20,8 +28,8 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["tools", "tests"]
-mypy_path = "tools"
+files = ["src", "tools", "tests"]
+mypy_path = ["src", "tools", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["pymavlink", "pymavlink.*"]
@@ -29,4 +37,4 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tools"]
+pythonpath = ["src", "tools", "tests"]

@@ -29,6 +29,8 @@ class FakeHeli:
         simulator: bool = True,
         position: bool = True,
         disarm_during_runup: bool = False,
+        ready_after_s: float = 0.0,
+        ignored_mode_commands: int = 0,
     ) -> None:
         self.clock = clock
         self.params: dict[str, float] = {"RC8_OPTION": 32, "H_RSC_RUNUP_TIME": 10}
@@ -36,6 +38,8 @@ class FakeHeli:
             self.params["SIM_SPEEDUP"] = 1
         self.position = position
         self.disarm_during_runup = disarm_during_runup
+        self.ready_after_s = ready_after_s
+        self.ignored_mode_commands = ignored_mode_commands
         self.sent: list[tuple[str, Any]] = []
         self.pending: list[sk.Message] = []
         self.armed = False
@@ -61,6 +65,9 @@ class FakeHeli:
 
     def set_mode(self, mode: int) -> None:
         self.sent.append(("mode", mode))
+        if self.ignored_mode_commands:
+            self.ignored_mode_commands -= 1
+            return
         self.mode = mode
 
     def send_heartbeat(self) -> None:
@@ -78,6 +85,9 @@ class FakeHeli:
             ),
             ("EXTENDED_SYS_STATE", {"landed_state": 1 if self.altitude <= 0 else 2}),
         ]
+        ready = self.position and self.clock.now >= self.ready_after_s
+        messages.append(("GPS_RAW_INT", {"fix_type": 3 if ready else 0}))
+        messages.append(("EKF_STATUS_REPORT", {"flags": 51 if ready else 165}))
         if self.position:
             messages.append(
                 (
@@ -211,7 +221,29 @@ def test_repeated_flights_are_all_counted() -> None:
     heli, tx = make()
 
     assert sk.run(heli, sk.Plan(5, 2), 3, tx) == 0
-    assert [value for kind, value in heli.sent if kind == "mode"].count(sk.LAND) == 3
+    assert [value for kind, value in heli.sent if kind == "mode"].count(sk.LAND) == 3  # onaylı
+
+
+def test_nothing_is_attempted_until_gps_and_estimate_are_ready() -> None:
+    heli, tx = make({"ready_after_s": 40.0})
+    first_command: list[float] = []
+    original = heli.set_mode
+
+    def set_mode(mode: int) -> None:
+        first_command.append(heli.clock.now)
+        original(mode)
+
+    heli.set_mode = set_mode  # type: ignore[method-assign]
+
+    assert sk.run(heli, sk.Plan(5, 1), 1, tx) == 0
+    assert first_command[0] >= 40.0
+
+
+def test_unconfirmed_mode_command_is_repeated() -> None:
+    heli, tx = make({"ignored_mode_commands": 3})
+
+    assert sk.run(heli, sk.Plan(5, 1), 1, tx) == 0
+    assert [v for k, v in heli.sent if k == "mode"].count(sk.LOITER) == 4
 
 
 def test_disarm_during_runup_fails_and_recovers() -> None:

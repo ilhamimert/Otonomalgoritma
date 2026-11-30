@@ -47,6 +47,9 @@ Simüle helikopter → gerçek helikopter        ◄── pilot (TX12, her zama
    hedefi (`SET_POSITION_TARGET_*`, yalnızca GUIDED modda), kalkış, hız değişikliği, mod değişikliği
    (yalnızca GUIDED, LOITER, RTL, LAND). Listede olmayan komut gönderilmeden reddedilir ve loglanır.
    Liste ancak kullanıcı onayıyla genişler.
+   **Okuma istekleri (kullanıcı onayı 30.11.2026):** uçuşu etkilemeyen iki gönderim: `HEARTBEAT` ve
+   yalnızca listelenmiş telemetri mesajları için `MAV_CMD_SET_MESSAGE_INTERVAL`. Aşama 2'de görev
+   yazılımının gönderebildiği **tek** şeyler bunlardır (`link.py`; testle denetlenir).
 3. **Pilot her zaman üstündür.** Pilot kumandadan mod değiştirirse görev yazılımı o an komut
    göndermeyi bırakır ve geri almaya çalışmaz. Rotoru başlatmak (motor interlock), gerçek araçta
    arm/disarm (kumanda stick'iyle) ve motoru acil kesmek (kumandadaki anahtar) yalnızca pilotun
@@ -174,7 +177,8 @@ parçası alınmaz.
 
 ## 4. Proje yapısı
 
-Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). `src/` henüz yok; diğerleri var.
+Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). `src/` içinde Aşama 2 dosyaları var
+(`__main__`, `config`, `link`, `vehicle`); diğer modüller sonraki aşamalarda.
 
 ```text
 otonom-ucus/

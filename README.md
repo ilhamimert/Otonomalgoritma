@@ -31,6 +31,7 @@ Yer istasyonu olarak [Mission Planner](https://ardupilot.org/planner/) kullanıl
 .\sitl\baslat.ps1 -Yeni     # simüle edilen kartın ayarlarını sıfırlayarak
 ```
 
+- **5760'a bağlanan program çıkınca simülatör kapanır** (SITL davranışı).
 - Simülatör ilk bağlantıyı **TCP 127.0.0.1:5760**'ta bekler; diğer portları (5762, 5763) ondan
   sonra açar.
 - Mission Planner ile izlemek için: sanal kumanda 5760'a bağlıyken Mission Planner'da sağ üstte
@@ -44,7 +45,7 @@ uçurur. Gerçek pilotun yapacaklarını taklit eder:
 
 1. Gaz altta, yaw sağda tutarak **stick ile arm** (ArduPilot ön kontroller geçene kadar dener).
 2. Kumandadaki **motor interlock** anahtarını (8. kanal) açar; rotor 10 sn'de hızlanır.
-3. LOITER modunda gaz stick'ini kaldırarak istenen irtifaya çıkar, gazı ortaya alıp bekler.
+3. (Arm'dan önce GPS ve konum tahmininin hazır olmasını bekler.) LOITER modunda gaz stick'ini kaldırarak istenen irtifaya çıkar, gazı ortaya alıp bekler.
 4. LAND moduna geçer; yere inince interlock kapatılır ve stick ile disarm edilir.
 
 ```powershell
@@ -59,6 +60,42 @@ göndermeden `2` koduyla çıkar. Görev yazılımı bu aracı kullanmaz.
 
 Çıkış kodları: `0` bütün uçuşlar başarılı, `1` en az bir uçuş başarısız (araç inmeye çalışır), `2`
 bağlantı ya da güvenlik reddi.
+
+## Görev yazılımı (Aşama 2: yalnızca okur)
+
+Araca bağlanır ve durumunu saniyede bir yazar. Uçuş komutu **göndermez**: gönderdiği yalnızca
+heartbeat ve telemetri isteğidir.
+
+```powershell
+# 1. terminal: simülatör
+.\sitlaslat.ps1
+# 2. terminal: tek başına izleme (5760)
+.\.venv\Scripts\python.exe -m suyla_autonomy
+# sanal kumanda uçururken izlemek için: kumanda 5760'ta, izleyici birkaç saniye sonra 5762'de
+.\.venv\Scripts\python.exe -m suyla_autonomy --adres tcp:127.0.0.1:5762
+```
+
+Örnek satır:
+
+```text
+bağlı | LOITER ARMED | havada | irtifa 8.7 m | konum -35.363261, 149.165230 | batarya 12.18 V 30.0 A | GPS 3B (10 uydu) | konum HAZIR
+```
+
+- **konum HAZIR:** taze 3B GPS var ve ArduPilot'un konum tahmini (EKF) mutlak konumu kullanıyor.
+  Simülatörde açılıştan yaklaşık 40 sn sonra olur. Konumlu uçuş ancak bundan sonra anlamlıdır.
+- `-`: bilgi yok ya da `telemetry.stale_after_s` (2 sn) süresinden eski.
+- `heartbeat_timeout_s` (3 sn) heartbeat gelmezse bağlantı kapatılır ve yeniden denenir; bütün bilgi
+  silinir. Çıkış: `Ctrl+C` ya da `--saniye`. Kodlar: `0` en az bir kez bağlanıldı, `1` hiç
+  bağlanılamadı, `2` ayar hatası.
+- Ayarlar [config.yaml](config.yaml) içindedir. Adres yalnızca `tcp:127.0.0.1:<port>` olabilir.
+
+Nasıl çalışır: [link.py](src/suyla_autonomy/link.py) bağlantıyı yürütür (her adımda engellemeden
+çalışır); [vehicle.py](src/suyla_autonomy/vehicle.py) mesajları alıp her bilginin yaşını tutar;
+[__main__.py](src/suyla_autonomy/__main__.py) ikisini birleştirip yazar.
+
+Denendi (30.11.2026, simülatör): sanal kumanda uçururken bütün uçuş izlendi; "konum hazır",
+ArduPilot'un "is using GPS" mesajından 0,2 sn sonra geldi; simülatör kapatılıp açılınca kopma
+algılandı ve yeniden bağlanıldı. Gerçek uçuş kartı ve WiFi-Link ile denenmedi.
 
 ## Kamera açısı hesabı
 
@@ -75,8 +112,8 @@ Varsayımlar (165° görüş açısı, 16 piksel eşiği) **doğrulanmadı**; an
 ## Kontroller
 
 ```powershell
-.\.venv\Scripts\python.exe -m ruff check tools tests
-.\.venv\Scripts\python.exe -m ruff format --check tools tests
+.\.venv\Scripts\python.exe -m ruff check src tools tests
+.\.venv\Scripts\python.exe -m ruff format --check src tools tests
 .\.venv\Scripts\python.exe -m mypy
 .\.venv\Scripts\python.exe -m pytest
 ```

@@ -1,5 +1,5 @@
 ﻿# ArduPilot helikopter simülatörünü (SITL) ayrı bir pencerede başlatır.
-# Pencere kapanınca simülasyon durur. Bağlantı: TCP 127.0.0.1:5760 (Mission Planner ya da görev
+# Pencere kapanınca ya da 5760'a bağlanan program çıkınca simülasyon durur. Bağlantı: TCP 127.0.0.1:5760 (Mission Planner ya da görev
 # yazılımı). Yalnızca bu bilgisayardan bağlanılır.
 #
 #   .\sitl\baslat.ps1          # önceki simülasyon ayarlarıyla sürer (calisma\eeprom.bin)

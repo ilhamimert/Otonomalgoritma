@@ -28,6 +28,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from suyla_autonomy.vehicle import EKF_BLOCKING, EKF_REQUIRED, GPS_3D_FIX
+
 logger = logging.getLogger("sanal_kumanda")
 
 DEFAULT_ADDRESS = "tcp:127.0.0.1:5760"
@@ -47,7 +49,9 @@ PARAM_TIMEOUT_S = 3.0
 ARM_HOLD_S = 3.0  # ArduPilot stick ile arm için 2 sn ister
 ARM_PAUSE_S = 1.0
 RUNUP_MARGIN_S = 2.0
-MODE_TIMEOUT_S = 10.0
+MODE_TIMEOUT_S = 15.0
+MODE_RESEND_S = 1.0  # onaylanmayan mod komutu bu aralıkla yinelenir
+READY_TIMEOUT_S = 150.0  # GPS ve konum tahmininin oturması için
 LOITER, LAND = 5, 9  # ArduCopter/Heli custom_mode
 ARMED_FLAG = 128  # MAV_MODE_FLAG_SAFETY_ARMED
 GCS_TYPE = 6  # MAV_TYPE_GCS
@@ -55,7 +59,8 @@ ON_GROUND = 1  # MAV_LANDED_STATE_ON_GROUND
 EARTH_RADIUS_M = 6_371_000.0
 MM_PER_M = 1000.0
 # Telemetri: ArduPilot ancak istenirse gönderir (mesaj numarası -> saniyede kaç kez).
-TELEMETRY_RATES_HZ = {33: 5.0, 245: 2.0}  # GLOBAL_POSITION_INT, EXTENDED_SYS_STATE
+# GLOBAL_POSITION_INT, EXTENDED_SYS_STATE, GPS_RAW_INT, EKF_STATUS_REPORT
+TELEMETRY_RATES_HZ = {33: 5.0, 245: 2.0, 24: 2.0, 193: 2.0}
 SET_MESSAGE_INTERVAL = 511  # MAV_CMD_SET_MESSAGE_INTERVAL
 US_PER_S = 1_000_000
 DEGE7 = 1e7
@@ -105,6 +110,8 @@ class VehicleState:
     lat: float | None = None
     lon: float | None = None
     landed_state: int | None = None
+    gps_fix: int = 0
+    ekf_flags: int = 0
     params: dict[str, float] = field(default_factory=dict)
 
     def update(self, kind: str, data: dict[str, Any]) -> None:
@@ -114,12 +121,27 @@ class VehicleState:
         elif kind == "GLOBAL_POSITION_INT":
             self.altitude_m = data["relative_alt"] / MM_PER_M
             self.lat, self.lon = data["lat"] / DEGE7, data["lon"] / DEGE7
+        elif kind == "GPS_RAW_INT":
+            self.gps_fix = int(data["fix_type"])
+        elif kind == "EKF_STATUS_REPORT":
+            self.ekf_flags = int(data["flags"])
         elif kind == "EXTENDED_SYS_STATE":
             self.landed_state = int(data["landed_state"])
         elif kind == "PARAM_VALUE":
             self.params[str(data["param_id"])] = float(data["param_value"])
         elif kind == "STATUSTEXT":
             logger.info("ArduPilot: %s", data["text"])
+
+    @property
+    def position_ready(self) -> bool:
+        """3B GPS var ve EKF mutlak konumu kullanıyor (görev yazılımıyla aynı kural)."""
+        flags = self.ekf_flags
+        return (
+            self.lat is not None
+            and self.gps_fix >= GPS_3D_FIX
+            and flags & EKF_REQUIRED == EKF_REQUIRED
+            and not flags & EKF_BLOCKING
+        )
 
 
 def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -222,8 +244,13 @@ class VirtualTransmitter:
             raise FlightError(f"{label}: {seconds:.0f} sn içinde olmadı")
 
     def change_mode(self, mode: int) -> None:
-        self.link.set_mode(mode)
-        self.require(f"mod {mode}", MODE_TIMEOUT_S, lambda s: s.mode == mode)
+        """Mod komutunu gönderir; HEARTBEAT onaylayana kadar aralıklarla yineler."""
+        deadline = self.clock() + MODE_TIMEOUT_S
+        while self.clock() < deadline:
+            self.link.set_mode(mode)
+            if self.hold(MODE_RESEND_S, lambda s: s.mode == mode):
+                return
+        raise FlightError(f"mod {mode}: {MODE_TIMEOUT_S:.0f} sn içinde olmadı")
 
     def _step(self) -> None:
         now = self.clock()
@@ -254,7 +281,8 @@ class VirtualTransmitter:
     def fly(self, plan: Plan, runup_s: float) -> Result:
         result = Result(success=False)
         self.set_sticks(PWM_LOW, interlock=False)
-        self.require("konum bilgisi", 120, lambda s: s.lat is not None)
+        logger.info("GPS ve konum tahmini bekleniyor")
+        self.require("konum hazır", READY_TIMEOUT_S, lambda s: s.position_ready)
         self.change_mode(LOITER)
         self.arm(90)
         logger.info("Arm edildi; rotor başlatılıyor (%.0f sn)", runup_s)
