@@ -1,0 +1,27 @@
+# İndirilen simülatör ve simülasyon çıktıları
+sitl/ardupilot-bin/
+sitl/ardupilot-bin.partial/
+sitl/calisma/
+eeprom.bin
+
+# Uçuş logları, telemetri kayıtları, videolar
+*.bin
+*.tlog
+*.tlog.raw
+*.log
+logs/
+*.mp4
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+
+# Gizli bilgiler ve yerel ayarlar
+.env
+.claude/settings.local.json

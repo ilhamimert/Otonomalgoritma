@@ -1,0 +1,250 @@
+# SUYLA: Otonom uçuş
+
+Bu dosya SUYLA'nın **otonom uçuş** bölümünün bağlamı, kuralları ve planıdır. İletişim ve
+dokümantasyon dili Türkçedir. Görüntü işleme bölümünün kuralları (`goruntu-isleme\...\CLAUDE.md`)
+burada geçerli değildir.
+
+## 1. Proje ve durum
+
+SUYLA **sivil** bir mikro helikopterdir (tek rotorlu, ArduPilot Heli). Bu bölüm helikopterin görevi
+kendi başına yürütmesini sağlayan yazılımdır: kalkış, rota, alan tarama, görüntü işlemeden gelen
+tespitlere tepki, eve dönüş, iniş. GPS'li ve GPS'siz uçuş hedeflenir.
+
+**Durum:** Parçalar elde değil, kod yok. Bütün geliştirme simülasyonda (ArduPilot SITL) yapılır.
+Simülasyonda geçen hiçbir şey gerçek uçuşta çalışıyor sayılmaz.
+
+## 2. Mimari
+
+```text
+Görüntü işleme (UDP JSON, yalnızca bilgi)
+        │
+        ▼
+Görev yazılımı (Python, bu bölüm)  ◄── operatör (onay, iptal)
+        │  hedef konum / hız / izinli mod değişikliği (MAVLink)
+        ▼
+ArduPilot Heli: SITL, sonra MicoAir743 v2
+        │  dengeleme, rotor, servo, failsafe, geofence
+        ▼
+Simüle helikopter → gerçek helikopter        ◄── pilot (TX12, her zaman üstün)
+```
+
+- **Uçuş kontrol yazılımı yazılmaz.** Dengeleme, rotor kontrolü, motor/servo çıkışı ve failsafe
+  ArduPilot'ındır. Bu bölüm onun üstünde çalışan görev katmanıdır.
+- Yer istasyonu olarak başlangıçta Mission Planner kullanılır. C# paneli sonraki iştir.
+- Görev yazılımı önce yer bilgisayarında çalışır (MAVLink, WiFi-Link). Helikopterde ek bilgisayar
+  yoktur; gerekirse ayrı karar.
+
+## 3. Değişmez güvenlik kuralları
+
+1. **Doğrudan çıkış yok.** Görev yazılımı motor, servo ya da rotor çıkışı vermez. Yasak MAVLink
+   işleri: `RC_CHANNELS_OVERRIDE`, `MAV_CMD_DO_SET_SERVO`, `MAV_CMD_DO_MOTOR_TEST`,
+   `MAV_CMD_DO_FLIGHTTERMINATION`, havada disarm, uçuşta parametre yazma, zorlamalı (force) arm.
+   **Tek istisna, sanal kumanda (`tools/sanal_kumanda.py`, kullanıcı onayı 30.11.2026):** yalnızca
+   simülatörde pilotun kumandasını taklit eder ve bu yüzden RC override gönderebilir. Yalnızca
+   `127.0.0.1` adresine bağlanır ve bağlandığı aracın simülatör olduğunu (`SIM_` parametreleri)
+   denetler; değilse hiçbir şey göndermeden çıkar. Görev yazılımı bu aracı kullanmaz ve içe aktarmaz.
+2. **Beyaz liste.** Gönderilebilen komutlar kodda tek yerde, beyaz listeyle tanımlanır: konum/hız
+   hedefi (`SET_POSITION_TARGET_*`, yalnızca GUIDED modda), kalkış, hız değişikliği, mod değişikliği
+   (yalnızca GUIDED, LOITER, RTL, LAND). Listede olmayan komut gönderilmeden reddedilir ve loglanır.
+   Liste ancak kullanıcı onayıyla genişler.
+3. **Pilot her zaman üstündür.** Pilot kumandadan mod değiştirirse görev yazılımı o an komut
+   göndermeyi bırakır ve geri almaya çalışmaz. Rotoru başlatmak (motor interlock), gerçek araçta
+   arm/disarm (kumanda stick'iyle) ve motoru acil kesmek (kumandadaki anahtar) yalnızca pilotun
+   işidir. Görev yazılımı bunların hiçbirini yapmaz (bölüm 3a).
+4. **Güvenlik ArduPilot'ta.** Geofence (yatay sınır ve irtifa), batarya, kumanda kaybı, yer
+   istasyonu kaybı ve EKF failsafe'leri ArduPilot parametreleriyle kurulur. Bizim koddaki kontroller
+   ek önlemdir, onların yerine geçmez. **Kumanda kaybında RTL seçilmez**, kontrollü iniş (LAND)
+   seçilir (bölüm 3a).
+5. **Görev yazılımı çökerse uçuş güvende kalır.** Yazılım düzenli heartbeat gönderir; kesilirse
+   ArduPilot yer istasyonu failsafe'ine geçer (eylem bölüm 9'da açık konu; öneri LAND). Bu davranış
+   her aşamada SITL'de denenir.
+6. **Eski bilgiyle komut yok.** Telemetri belirli süreden eski ise (ayarlanabilir) yeni hedef
+   gönderilmez. Görüntü mesajı yalnızca `status.state == ok`, aynı oturum ve taze ise dikkate alınır.
+7. **Görüntüden gelen tespit tek başına manevra başlatmaz.** İlk sürümlerde tespit yalnızca
+   işaretlenir ve operatöre sorulur. İnsana doğru yaklaşan her otomatik davranış ayrıca onay ister
+   ve tespit edilen insana en kısa mesafe ayarla sınırlanır.
+8. **Simülasyon önce.** Her özellik önce SITL'de, kabul ölçütüyle geçer. Gerçek araçta ilk kullanım
+   yazılı bir test planı ve kullanıcının açık onayıyla olur.
+9. **Claude gerçek araca bağlanmaz ve komut göndermez.** Bağlantı adresi varsayılan olarak yalnızca
+   yerel SITL'dir (`127.0.0.1`). Gerçek araç adresi ayrı bir ayar ve açık bayrak ister; o komutu
+   yalnızca kullanıcı sahada çalıştırır.
+10. **Sivil kullanım.** Yük bırakma, hedefe yönelik dalış ve benzeri işlevler kapsam dışıdır.
+11. **Yasal sınırlar.** Gerçek uçuş SHGM kurallarına göre yapılır (kayıt, izin, irtifa ve bölge
+    sınırı). Geofence bu sınırların altında tutulur. Sorumluluk kullanıcıdadır; kod bunu varsaymaz.
+12. Test edilmemiş bir şey "çalışıyor" diye raporlanmaz. Simülasyon sonucu "simülasyonda" diye
+    yazılır.
+
+## 3a. Yarışma güvenlik şartları
+
+Kullanıcının 30.11.2026'da ilettiği şartlar ve şartname okuması. Kategori: **Serbest Görev**. Madde
+numaraları kullanıcının okumasıdır; Claude şartnameyi kendisi okumadı. Belirsiz noktalar
+`iha@tubitak.gov.tr`'ye sorulacak (aşağıdaki sorular); cevap gelince bu bölüm güncellenir.
+
+- Madde 9.2 (s. 33): döner kanatta fail-safe "yarım gaz - kontrollü iniş", RTL seçilemez; hakem
+  komutuyla gaz kesilir. Alıcı yapılandırması "(varsa)" diye verilmiş: listelenen emniyet
+  sistemlerinden biri yoksa hakemin İHA'nın fail-safe işlevini yapabildiğine ikna olması gerekir.
+  Tek rotorlu helikoptere özel tarif yok.
+- Madde 9.3.2 (s. 34): fail-safe sinyal kaybından sonra **en fazla 5 sn** içinde devreye girer.
+- Madde 9.2 ve 9.3.2: radyo kontrol sisteminde uçtan uca şifreleme.
+- Madde 9.4 (s. 35): şifreli telemetri, Sabit ve Döner Kanat kategorileri için yazılmış; Serbest
+  Görev için ayrı madde görülmedi. Telemetriden komut gönderildiği için 9.2 kapsamına girebilir
+  (yorum, teyit edilecek). Telemetrinin yol açacağı sorunlar takımın sorumluluğunda; telemetri ve
+  görüntü aktarımı alana gelmeden test edilmeli.
+- Madde 9.2: radyo menzili kontrol ve motor açma/kapama için yeterli olmalı; fail-safe yerde,
+  verici kapatılarak test edilir.
+- Madde 9.3.2: başka bir İHA'yı ya da görevi etkileyen karıştırma (jamming), sahte sinyal
+  (spoofing) ya da frekans müdahalesi eleme sebebidir.
+- Madde 9.3.4: güç anahtarının entegrasyonu videoda anlatılır.
+- Dosyalarda SHGM pilot ve İHA kaydı isteniyor.
+- Şartnamede **olmayanlar:** "uçtan uca"nın tanımı, algoritma (AES vb.), anahtar yönetimi, tekrar
+  oynatma koruması, gecikme, bozuk paket davranışı, WPA2/WPA3, MAVLink imzalama, BTK. Bunlar
+  bu dosyada geçtiği yerlerde **teknik öneridir, yarışma kuralı değildir.**
+
+| Şart | Nasıl karşılanır | Nasıl test edilir |
+| --- | --- | --- |
+| Kumanda bağlantısı koparsa **en geç 5 sn** içinde otomatik güvenlik moduna geçiş. Döner kanatta **yarım gazla kontrollü iniş**; eve dönüş (RTL) seçilemez | ArduPilot kumanda failsafe'i: eylem LAND, zaman aşımı 5 sn'nin çok altında. "Yarım gaz" ifadesinin ArduPilot LAND modunun kontrollü inişiyle karşılanıp karşılanmadığı şartnameden teyit edilir. GPS yokken LAND sürüklenebilir: optik akış konumu gerekir | SITL'de kumanda kaybı benzetimi; süre ölçülür. Gerçekte yerde, pervanesiz/rotor bağlıyken kumanda kapatılarak (yarışmadaki test) |
+| Hakem komutuyla motor kesilebilmeli | Kumandada ayrı anahtar: ArduPilot acil durdurma / motor interlock. Görev yazılımından değil | SITL'de anahtar benzetimi; gerçekte yerde. Havada kesmek helikopteri düşürür: yalnızca hakem ya da pilot kararı |
+| Arm/disarm **kumanda stick'iyle** | ArduPilot stick ile arm; görev yazılımı gerçek araçta arm etmez | Yerde, rotor bağlıyken |
+| Üzerinde kolay ulaşılan, sisteme güç veren/kesen **entegre anahtar**; harici akım kesiciye dayanmaz; gücü **en geç 2 sn**'de keser | Donanım işi (yazılım değil). Helikopter akımına uygun anahtar seçilmeli; entegrasyonu videoda anlatılacak | Kesme süresi ölçülür (ölçüm yöntemi donanım gelince) |
+| Kumanda-İHA bağlantısı **uçtan uca şifreli** | **Açık risk.** ExpressLRS'in eşleştirme ifadesi kendi belgesine göre parola ya da şifreleme anahtarı değildir; 2022'de kontrolün başka vericiyle ele geçirilebildiğini anlatan bir güvenlik bildirimi yayımlandı. TX12 + ELRS + RP2'nin bu şartı karşıladığı varsayılmaz | Parça almadan önce `iha@tubitak.gov.tr`'ye sorulur ya da şifrelemesi üretici belgesinde yazılı bir sistem seçilir |
+| Görev sırasında manuel müdahale **kesintisiz otonom görev puanını düşürür** | Pilot üstünlüğü güvenlik için kalır (kural 3); amaç müdahale gerektirmeyen güvenilir görev | SITL'de görevlerin müdahalesiz tamamlanma oranı ölçülür |
+
+- **Fail-safe'i kim yapar:** alıcı kendi başına bir gaz değeri basmaz; bağlantı kopunca sinyal
+  göndermeyi keser, uçuş kartı (ArduPilot) kaybı algılayıp LAND'e geçer. Alıcıda fail-safe
+  ayarı olmadığı için "(varsa)" hükmü uygulanır: hakemi ikna edecek **yer testi videosu ve süre
+  ölçümü** hazırlanır.
+- **Helikopterde "gaz":** tek rotorlu helikopterde gaz rotor devrini sabit tutar, inişi hatve
+  (kolektif) yapar. "Yarım gaz" uçakta olduğu gibi birebir uygulanamaz; soru 1 bu yüzden sorulur.
+- **Telemetri şifreleme gerekirse alternatif:** görev yazılımı yer bilgisayarından komut gönderdiği
+  için telemetri şarta girerse ya şifreli bir telemetri sistemi seçilir ya da görev mantığı
+  helikopterin üstüne (yardımcı bilgisayar ya da ArduPilot Lua betiği) taşınır; o zaman telemetriden
+  yalnızca izleme ve başlat/iptal geçer. Cevaba göre karar verilir. MAVLink 2 imzalama kimlik
+  doğrular, **şifrelemez**.
+- "Eve dön" (RTL) görevin bir adımı olarak kullanılabilir; yalnızca kumanda kaybı eylemi olamaz.
+
+**`iha@tubitak.gov.tr`'ye sorulacaklar:**
+
+1. Serbest Görev'de tek rotorlu helikopterde gaz rotor devrini sabit tutuyor, iniş hatveyle
+   (kolektif) yapılıyor. Kumanda kaybında ArduPilot'un LAND modu (sabit devirde, ayarlı hızla dikey
+   kontrollü iniş) "yarım gaz - kontrollü iniş" şartını karşılar mı?
+2. Hakem komutuyla gaz kesme, kumandadaki ayrı bir acil durdurma anahtarıyla (rotor motorunu
+   durdurur) yapılabilir mi?
+3. Serbest Görev'de, yer istasyonundan MAVLink komutu gönderilen telemetri hattında uçtan uca
+   şifreleme zorunlu mu?
+4. ExpressLRS kumanda bağlantısı uçtan uca şifreleme şartı için kabul ediliyor mu? Edilmiyorsa
+   kabul edilen sistemlere örnek verebilir misiniz?
+5. Telemetri şifrelemesi gerekiyorsa, helikopter ile yer bilgisayarı arasındaki WiFi bağlantısının
+   WPA2/WPA3 ile şifrelenmesi yeterli sayılır mı?
+
+**Şifreli telemetri gerekirse değişecekler (30.11 değerlendirmesi):** yalnızca telemetri modülü
+(hava modülü, gerekirse USB yer modemi). Uçuş kartı, kumanda, görüntü hattı ve yazılım değişmez
+(yalnızca bağlantı ayarı). WiFi-Link gerçekten WiFi ise WPA2/WPA3 ile cihaz değiştirmeden çözülebilir
+(soru 5). Radyo modem seçilirse: şifreleme üretici belgesinde yazmalı, frekans Türkiye'de yasal
+olmalı (868 MHz genelde uygun, 915 MHz değil; BTK), ağırlık ve güç bütçesi, MicoAir743'te boş seri
+port. Kumanda + telemetri + görüntü tek kutuda sistemler iki sorunu birden çözebilir ama görüntü
+dijitale geçer ve görüntü işlemenin uyarlanması gerekir. Cevap gelene kadar telemetri ve kumanda
+parçası alınmaz.
+
+## 4. Proje yapısı (önerilen, henüz oluşturulmadı)
+
+```text
+otonom-ucus/
+├── CLAUDE.md
+└── suyla-autonomy/
+    ├── src/suyla_autonomy/
+    │   ├── __main__.py
+    │   ├── config.py       # config.yaml okunur ve doğrulanır
+    │   ├── link.py         # MAVLink bağlantısı, heartbeat, yeniden bağlanma
+    │   ├── vehicle.py      # araç durumu: konum, irtifa, mod, batarya, EKF, tazelik
+    │   ├── safety.py       # beyaz liste, ön kontroller, pilot üstünlüğü, tazelik
+    │   ├── commands.py     # izinli komutlar (yalnızca safety üzerinden)
+    │   ├── mission.py      # görev durum makinesi
+    │   ├── planner.py      # rota ve tarama deseni
+    │   └── vision_link.py  # görüntü işleme UDP mesajlarını okur (şema v1)
+    ├── sitl/               # SITL parametreleri ve başlatma betikleri
+    ├── tests/
+    ├── config.yaml
+    ├── pyproject.toml
+    └── README.md
+```
+
+Görev durum makinesi:
+`BEKLE → ÖN_KONTROL → KALKIŞ → GÖREV → (TESPİT_BEKLE: operatör kararı) → DÖNÜŞ → İNİŞ → BİTTİ`.
+Her durumdan `İPTAL`'e geçilebilir: hedef gönderimi durur, ayardaki moda (LOITER ya da RTL) geçilir.
+Pilot mod değiştirirse durum makinesi `PİLOTTA` durumuna geçer ve kendiliğinden geri dönmez.
+
+## 5. Teknoloji
+
+**Kararlar (kullanıcı, 30.11.2026):** dil **Python** (Rust ve C++ şimdilik yok; ileride ölçülen bir
+ihtiyaç olursa tek parça için düşünülür). Kod **yeni özel GitHub deposunda**. Aşama 1 kurulumuna
+izin verildi. Uçuşun kendisi (kalkış, rota, tarama, RTL, iniş) mümkün olduğunca ArduPilot'un AUTO
+görevleriyle yapılır; bizim yazılım görevi başlatır, izler, tespitte duraklatıp operatöre sorar.
+Çalışma şekli: aşama aşama, kullanıcıya sorarak.
+
+- Python 3.11 (görüntü işlemeden ayrı `.venv`).
+- MAVLink: `pymavlink` (ArduPilot'un kendi kütüphanesi). DroneKit kullanılmaz (bakımı yok).
+- Simülasyon: ArduPilot SITL, `heli` çerçevesi. Başlangıçta Windows'ta Mission Planner'ın
+  simülasyon özelliği. Heli desteği kurulumda doğrulanır; yoksa ArduPilot'un hazır Windows SITL
+  dosyası. Gazebo (kamera ve fizik) WSL ister; gerektiğinde kullanıcıya sorulur.
+- SITL'deki helikopter bizim helikopterimiz değildir: ayar (tuning) ve süreler gerçeğe taşınmaz.
+
+## 6. Kod standartları
+
+- Görüntü işleme bölümüyle aynı: type hint, `dataclass`, tek sorumluluk, sihirli sayı yok
+  (`config.yaml`, açılışta doğrulanır), `print` yerine `logging`, hata yutulmaz, `ruff`, `mypy`,
+  `pytest`, kod tanımlayıcıları İngilizce, açıklamalar Türkçe.
+- **Birim testleri SITL istemez:** sahte MAVLink bağlantısı kullanılır. Beyaz liste, pilot
+  üstünlüğü, tazelik ve durum makinesi geçişlerinin her biri için test zorunludur.
+- SITL testleri ayrı işaretlenir (`pytest -m sitl`) ve elle çalıştırılır.
+- Uçuş logları (`.bin`, `.tlog`), parametre yedekleri ve videolar Git'e eklenmez.
+- ArduPilot parametreleri dosyada tutulur (`sitl/*.parm`) ve değişiklikleri gerekçesiyle yazılır.
+
+## 7. Aşamalar
+
+Her aşama ayrı yapılır. Bitince dur, sonucu göster ve onay bekle.
+
+| # | Aşama | Kabul ölçütü |
+| --- | --- | --- |
+| 1 | SITL kurulumu (heli) ve Mission Planner bağlantısı | Simüle heli Mission Planner'dan elle kalkıp, LOITER'da durup iniyor |
+| 2 | Salt okunur bağlantı: telemetri, heartbeat, tazelik, yeniden bağlanma | Konum, irtifa, mod, batarya, EKF okunuyor; bağlantı kesilince algılanıyor. Hiç komut gönderilmiyor |
+| 3 | Güvenlik katmanı: beyaz liste, ön kontroller, pilot üstünlüğü; ArduPilot failsafe, geofence, stick ile arm ve acil motor kesme parametreleri (bölüm 3a) | Yasak komutlar testlerde reddediliyor; SITL'de kumanda kaybı **5 sn içinde LAND**'e geçiriyor (süre ölçülüyor); yer istasyonu kaybı, batarya, geofence, acil kesme anahtarı ve görev yazılımının öldürülmesi doğru tepkiyi veriyor |
+| 4 | Temel otonom uçuş: GUIDED'da kalkış, noktaya git, bekle, RTL, iniş | SITL'de 10 koşunun 10'u **müdahalesiz** başarılı; pilot mod değiştirince yazılım komut göndermeyi bırakıyor |
+| 5 | Görev planlayıcı: nokta rotası, alan tarama (biçerdöver deseni), görev dosyası | Verilen çokgen alan, ayarlanan örtüşmeyle eksiksiz taranıyor; sınırın dışına çıkılmıyor |
+| 6 | Görüntü işlemeyle birleşme: tespiti işaretle, operatöre sor, onayla konum tut ya da devam et | Kayıtlı ve sahte tespitlerle SITL'de doğru tepki; bayat, `ok` olmayan ve başka oturumdan gelen mesaj yok sayılıyor |
+| 7 | GPS'siz uçuş: optik akış ve lidar ile konum tutma (EKF kaynak ayarı) | SITL'de GPS kapatılınca konum tutuyor ve güvenle iniyor; sapma ölçülüp raporlanıyor |
+| 8 | Gerçek donanıma hazırlık: parametre aktarımı, pervanesiz masa testi, bölüm 3a'daki yer testleri (kumanda kapatma, acil kesme, stick ile arm, güç anahtarı süresi), bağlı (tether) test planı | Parçalar gelince; her adım kullanıcı onayıyla ve sahada kullanıcı tarafından |
+
+Notlar:
+- Aşama 6 için görüntü işleme göndericisi şu an tek hedefe (panel, `127.0.0.1:5005`) yayın yapıyor;
+  görev yazılımının da okuyabilmesi için ikinci hedef ya da ayrı port gerekir. Bu görüntü işleme
+  bölümünde ayrı bir değişikliktir.
+- Tespitin yer konumuna çevrilmesi kamera görüş açısı, montaj açısı ve irtifa ister; bunlar
+  bilinmiyor (aşağıda). Aşama 6'nın ilk sürümü yalnızca "tespit anında helikopterin konumu"nu
+  kaydeder.
+
+## 8. Çalışma şekli
+
+- Kod yazmadan önce kısa bir plan sun ve onay al. Küçük, incelenebilir değişiklikler yap.
+- Her değişiklikten sonra `ruff`, `mypy`, `pytest` çalıştır; çalıştıramadığını açıkça söyle.
+- Yeni bağımlılık ve yazılım kurulumu (SITL, Mission Planner, Gazebo) gerekçesiyle ve onayla yapılır.
+- Belirsiz ya da bu dosyayla çelişen konuda tahmin yürütme, sor.
+- Her aşama sonunda nasıl çalıştırılacağını README'ye yaz ve kodu kısaca öğretici biçimde açıkla.
+- Commit yalnızca kullanıcı isteyince yapılır.
+
+## 9. Açık konular
+
+Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.
+
+- **Şifreli kumanda bağlantısı** (bölüm 3a): ELRS uygun mu, değilse hangi sistem. Parça alımından
+  önce çözülmeli.
+- Bölüm 3a'daki 5 sorunun TÜBİTAK cevabı (yarım gaz, gaz kesme, telemetri şifreleme, ELRS, WiFi).
+- WiFi-Link'in tam modeli (kullanıcıdan; şifreleme desteğine bakılacak).
+  Telemetri cevabı mimariyi değiştirebilir (görev mantığı helikoptere taşınır).
+- Yer istasyonu kaybında failsafe eylemi (öneri LAND).
+- Entegre güç anahtarının seçimi (helikopter akımı, 2 sn kesme).
+- Görev tanımı: kategori Serbest Görev olduğu için görevi ekip belirler (Aşama 5-6'nın biçimi).
+- Helikopterin kütlesi, rotor çapı, uçuş süresi, batarya; SITL'de varsayılan heli modeli kullanılır.
+- Kameranın görüş açısı ve montaj açısı; yakalama kartının modeli.
+- WiFi-Link menzili ve gecikmesi; yer istasyonu kaybında hangi failsafe seçileceği.
+- Uçuş alanı ve yasal izin durumu.
+- Gazebo/WSL gerekip gerekmediği (kamera simülasyonu istenirse).
