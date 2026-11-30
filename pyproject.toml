@@ -37,4 +37,6 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not sitl'"  # simülatör testleri elle: python -m pytest -m sitl
+markers = ["sitl: çalışan ArduPilot simülatörü ister (dakikalar sürer)"]
 pythonpath = ["src", "tools", "tests"]

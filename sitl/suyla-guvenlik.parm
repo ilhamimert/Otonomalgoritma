@@ -42,9 +42,11 @@ FENCE_RADIUS 80
 FENCE_MARGIN 2
 FENCE_OPTIONS 0
 
-# Kumanda anahtarları: 8 = motor interlock, 9 = acil motor kesme (havada helikopteri düşürür).
+# Kumanda anahtarı: 8 = motor interlock. Hakem komutuyla gaz kesme de bu anahtardır (havada
+# kapatmak helikopteri düşürür). Ayrı acil durdurma (31/165) eklenemez: ArduPilot helikopterde
+# interlock ile birlikte kullanılınca arm etmeyi reddeder ("Interlock/E-Stop Conflict").
 RC8_OPTION 32
-RC9_OPTION 31
+RC9_OPTION 0
 
 # Stick ile arm/disarm korunur; ön kontroller atlanmaz.
 ARMING_RUDDER 2

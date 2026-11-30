@@ -27,7 +27,7 @@ Yer istasyonu olarak [Mission Planner](https://ardupilot.org/planner/) kullanıl
 ## Simülatör
 
 ```powershell
-.\sitl\baslat.ps1           # ayrı pencerede; pencere kapanınca durur
+.\sitl\baslat.ps1           # bu terminalde çalışır, Ctrl+C ile durur (diğer komutlar 2. terminalden)
 .\sitl\baslat.ps1 -Yeni     # simüle edilen kartın ayarlarını sıfırlayarak
 ```
 
@@ -73,7 +73,7 @@ heartbeat ve telemetri isteğidir.
 
 ```powershell
 # 1. terminal: simülatör
-.\sitlaslat.ps1
+.\sitl\baslat.ps1
 # 2. terminal: tek başına izleme (5760)
 .\.venv\Scripts\python.exe -m suyla_autonomy
 # sanal kumanda uçururken izlemek için: kumanda 5760'ta, izleyici birkaç saniye sonra 5762'de
@@ -102,13 +102,14 @@ Denendi (30.11.2026, simülatör): sanal kumanda uçururken bütün uçuş izlen
 ArduPilot'un "is using GPS" mesajından 0,2 sn sonra geldi; simülatör kapatılıp açılınca kopma
 algılandı ve yeniden bağlanıldı. Gerçek uçuş kartı ve WiFi-Link ile denenmedi.
 
-## Aşama 3: Güvenlik katmanı (sürüyor, adım 1-3 / 9)
+## Aşama 3: Güvenlik katmanı (sürüyor, adım 1-5 / 9)
 
-**Henüz hiçbir failsafe simülatörde tetiklenip denenmedi.** Şu ana kadar yapılanlar: ayarlar, komut
+Simülatörde **yalnız kumanda kaybı** denendi (havada 1,0-1,1 sn içinde iniş, yerde disarm); yer
+istasyonu kaybı, batarya, uçuş sınırı ve gaz kesme henüz denenmedi. Şu ana kadar yapılanlar: ayarlar, komut
 izin listesi, güvenlik kapısı ve ayar denetimi. Plan: [docs/asama-3-plani.md](docs/asama-3-plani.md).
 
 ```powershell
-.\sitlaslat.ps1 -Guvenlik -Yeni      # güvenlik ayarlarıyla simülatör (2S batarya)
+.\sitl\baslat.ps1 -Yeni              # 1. terminal: güvenlik ayarları ve 2S batarya varsayılandır
 .\.venv\Scripts\python.exe -m suyla_autonomy     # "Güvenlik ayarları doğrulandı" yazmalı
 ```
 
@@ -124,8 +125,19 @@ izin listesi, güvenlik kapısı ve ayar denetimi. Plan: [docs/asama-3-plani.md]
   değiştirirse **kilitlenir** ve yalnız araç yerde ve disarm iken açılır. Bu sürümde komut üreten
   kod yoktur: kapı yalnız gözler.
 - Görev yazılımı artık sistem kimliği **245** ile bağlanır (255 yer istasyonlarınındır).
-- `-Guvenlik` açıkken sanal kumanda çalışmaz (MAVLink kumanda taklidi yok sayılır); adım 4'te
-  simülatörün kumanda girişine geçecek.
+- Sanal kumanda simülatörün kumanda alıcısı girişinden (UDP) sürer; güvenlik ayarlarıyla birlikte
+  çalışır. `baslat.ps1 -Guvenliksiz` yalnız karşılaştırma içindir.
+- Gaz kesme (hakem komutu) kumandadaki **motor interlock** anahtarıdır; ArduPilot helikopterde ayrı
+  bir acil durdurma anahtarı bununla birlikte kullanılamaz.
+
+**Kumanda kaybı testleri** (adım 5; her biri temiz simülatör, yaklaşık 10 dakika; açık simülatör
+olmamalı):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -m sitl tests/sitl
+```
+
+Ölçümler `logs\sitl-sonuclari.jsonl` dosyasına yazılır.
 
 ## Kamera açısı hesabı
 

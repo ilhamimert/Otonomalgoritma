@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import struct
 from collections.abc import Sequence
 from typing import Any
 
@@ -81,6 +82,9 @@ class FakeHeli:
 
     def send_heartbeat(self) -> None:
         self.sent.append(("heartbeat", None))
+
+    def set_param(self, name: str, value: float) -> None:
+        self.sent.append(("set_param", (name, value)))
 
     def request_telemetry(self, message_id: int, rate_hz: float) -> None:
         self.sent.append(("telemetry", message_id))
@@ -203,10 +207,10 @@ def test_channels_move_only_sticks_and_interlock() -> None:
 
     channels = tx.channels()
 
-    assert len(channels) == 18
+    assert len(channels) == 16
     assert channels[:4] == [1500, 1500, 1200, 1900]
-    assert channels[7] == 2000
-    assert channels[4] == channels[5] == channels[6] == sk.RELEASE
+    assert channels[7] == 2000  # interlock
+    assert channels[4] == channels[5] == channels[6] == sk.RELEASE == 0
     assert all(value == sk.RELEASE for value in channels[8:])
 
 
@@ -333,3 +337,44 @@ def test_non_local_address_exits_two_without_connecting() -> None:
 
 def test_distance_is_about_one_metre_for_a_small_step() -> None:
     assert sk.distance_m(-35.0, 149.0, -35.0 + 1 / 111_195, 149.0) == pytest.approx(1.0, rel=0.01)
+
+
+def test_rc_packet_is_sixteen_little_endian_words() -> None:
+    channels = [1500, 1500, 1000, 2000, 0, 0, 0, 1000, 1000, 0, 0, 0, 0, 0, 0, 0]
+
+    packet = sk.encode_rc(channels)
+
+    assert len(packet) == 32
+    assert packet[:4] == bytes([0xDC, 0x05, 0xDC, 0x05])
+    assert struct.unpack("<16H", packet) == tuple(channels)
+
+
+@pytest.mark.parametrize("count", [8, 18])
+def test_rc_packet_needs_sixteen_channels(count: int) -> None:
+    with pytest.raises(ValueError):
+        sk.encode_rc([1500] * count)
+
+
+def test_only_sim_settings_can_be_written_and_only_after_verification() -> None:
+    heli, tx = make()
+
+    with pytest.raises(sk.RefusedError, match="doğrulanmadan"):
+        tx.set_sim_param("SIM_RC_FAIL", 1)
+    tx.verify_simulator()
+    with pytest.raises(sk.RefusedError, match="SIM_"):
+        tx.set_sim_param("FS_THR_ENABLE", 0)
+    tx.set_sim_param("SIM_RC_FAIL", 1)
+
+    written = [value for kind, value in heli.sent if kind == "set_param"]
+    assert written == [("SIM_RC_FAIL", 1)]
+
+
+def test_real_vehicle_never_gets_a_parameter_write() -> None:
+    heli, tx = make({"simulator": False})
+
+    with pytest.raises(sk.RefusedError):
+        tx.verify_simulator()
+    with pytest.raises(sk.RefusedError):
+        tx.set_sim_param("SIM_RC_FAIL", 1)
+
+    assert not any(kind in ("set_param", "rc") for kind, _ in heli.sent)

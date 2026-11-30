@@ -3,9 +3,13 @@
 Simülatöre kumanda bağlı olmadığı için helikopteri bu araç uçurur: stick ile arm, kumanda
 anahtarıyla rotoru başlatma (motor interlock), gaz stick'iyle kalkış, LOITER'da bekleme, LAND ile
 iniş. `--kare` verilirse beklemeden sonra stickle ileri, sağa, geri ve sola gidip bir kare çizer.
-Bunun için RC override gönderir; bu, CLAUDE.md kural 1'in tek istisnasıdır. Güvenlik:
+Kumanda sinyallerini simülatörün **kumanda alıcısı girişine** (UDP, 127.0.0.1:5501) gönderir;
+MAVLink RC override kullanmaz (güvenlik ayarları onu yok sayar). Testler için yalnız `SIM_`
+ayarlarını yazabilir (ör. kumanda sinyalini kesmek). Bunlar CLAUDE.md kural 1'in tek
+istisnasıdır. Güvenlik:
 
-- Yalnızca `tcp:127.0.0.1:<port>` adresine bağlanır.
+- Yalnızca `tcp:127.0.0.1:<port>` adresine bağlanır; UDP de yalnız 127.0.0.1'e gider.
+- `SIM_` ile başlamayan ayar yazamaz; simülatör doğrulanmadan hiçbir ayar yazamaz.
 - Bağlanınca önce aracın simülatör olduğunu `SIM_` parametresiyle denetler. Değilse parametre
   sorgusu dışında hiçbir şey göndermeden çıkar.
 - Görev yazılımı bu aracı kullanmaz.
@@ -24,6 +28,8 @@ import io
 import logging
 import math
 import re
+import socket
+import struct
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -40,8 +46,11 @@ MAX_PORT = 65_535
 SIM_PARAM = "SIM_SPEEDUP"  # yalnızca simülatörde bulunan bir parametre
 INTERLOCK_OPTION = 32  # RCx_OPTION: motor interlock
 OPTION_CHANNELS = range(5, 17)
-RC_CHANNEL_COUNT = 18
-RELEASE = 65_535  # RC override: bu kanala dokunma
+RC_CHANNEL_COUNT = 16  # simülatörün UDP kumanda paketi: 16 x uint16 (little endian)
+RELEASE = 0  # bu kanalın değerini değiştirme
+SIM_HOST = "127.0.0.1"
+DEFAULT_RC_PORT = 5501  # SITL örnek 0
+SIM_PREFIX = "SIM_"
 PWM_LOW, PWM_MID, PWM_HIGH = 1000, 1500, 2000
 CLIMB_PWM = 1750
 TILT_PWM = 150  # kare uçuşunda roll/pitch stickinin ortadan sapması
@@ -95,6 +104,8 @@ class Link(Protocol):
 
     def send_heartbeat(self) -> None: ...
 
+    def set_param(self, name: str, value: float) -> None: ...
+
     def request_telemetry(self, message_id: int, rate_hz: float) -> None: ...
 
     def poll(self) -> list[Message]: ...
@@ -120,6 +131,7 @@ class VehicleState:
     landed_state: int | None = None
     gps_fix: int = 0
     ekf_flags: int = 0
+    texts: list[str] = field(default_factory=list)  # ArduPilot iletileri
     params: dict[str, float] = field(default_factory=dict)
 
     def update(self, kind: str, data: dict[str, Any]) -> None:
@@ -138,6 +150,7 @@ class VehicleState:
         elif kind == "PARAM_VALUE":
             self.params[str(data["param_id"])] = float(data["param_value"])
         elif kind == "STATUSTEXT":
+            self.texts.append(str(data["text"]))
             logger.info("ArduPilot: %s", data["text"])
 
     @property
@@ -150,6 +163,13 @@ class VehicleState:
             and flags & EKF_REQUIRED == EKF_REQUIRED
             and not flags & EKF_BLOCKING
         )
+
+
+def encode_rc(channels: Sequence[int]) -> bytes:
+    """16 kanallık simülatör kumanda paketi."""
+    if len(channels) != RC_CHANNEL_COUNT:
+        raise ValueError(f"{RC_CHANNEL_COUNT} kanal bekleniyordu: {len(channels)}")
+    return struct.pack(f"<{RC_CHANNEL_COUNT}H", *channels)
 
 
 def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -198,6 +218,7 @@ class VirtualTransmitter:
         self.interlock = False
         self.roll = PWM_MID
         self.pitch = PWM_MID
+        self._simulator_verified = False
         self._last_heartbeat: float | None = None
 
     # --- güvenlik denetimleri (yalnızca parametre sorgusu gönderir) -----------------------
@@ -217,6 +238,15 @@ class VirtualTransmitter:
             raise RefusedError(
                 f"Araçta {SIM_PARAM} parametresi yok: simülatör değil. Hiçbir komut gönderilmedi."
             )
+        self._simulator_verified = True
+
+    def set_sim_param(self, name: str, value: float) -> None:
+        """Yalnız doğrulanmış simülatörde ve yalnız `SIM_` ayarı yazar (test için)."""
+        if not self._simulator_verified:
+            raise RefusedError("Simülatör doğrulanmadan ayar yazılamaz")
+        if not name.startswith(SIM_PREFIX):
+            raise RefusedError(f"Yalnız {SIM_PREFIX} ayarı yazılabilir: {name}")
+        self.link.set_param(name, value)
 
     def find_interlock_channel(self) -> int:
         for channel in OPTION_CHANNELS:
@@ -291,8 +321,8 @@ class VirtualTransmitter:
             self.hold(ARM_PAUSE_S)
         raise FlightError(f"arm: {timeout_s:.0f} sn içinde olmadı (ön kontroller geçmedi)")
 
-    def fly(self, plan: Plan, runup_s: float) -> Result:
-        result = Result(success=False)
+    def take_off(self, plan: Plan, runup_s: float, result: Result) -> None:
+        """Hazırlığı bekler, stick ile arm eder, rotoru başlatır ve `plan.altitude_m`'ye çıkar."""
         self.set_sticks(PWM_LOW, interlock=False)
         logger.info("GPS ve konum tahmini bekleniyor")
         self.require("konum hazır", READY_TIMEOUT_S, lambda s: s.position_ready)
@@ -313,8 +343,11 @@ class VirtualTransmitter:
         )
         result.climb_s = self.clock() - started
         logger.info("%.1f m'ye %.1f sn'de çıkıldı; bekleniyor", plan.altitude_m, result.climb_s)
-
         self.set_sticks(PWM_MID, interlock=True)
+
+    def fly(self, plan: Plan, runup_s: float) -> Result:
+        result = Result(success=False)
+        self.take_off(plan, runup_s, result)
         origin = (self.state.lat, self.state.lon)
         hold_start_alt = self.state.altitude_m or 0.0
 
@@ -392,9 +425,11 @@ class VirtualTransmitter:
 
 
 class MavLink:
-    """pymavlink bağlantısı. Adres `check_address` ile denetlenmiş olmalı."""
+    """pymavlink bağlantısı ve UDP kumanda çıkışı. Yalnız bu bilgisayardaki simülatör."""
 
-    def __init__(self, address: str, heartbeat_timeout_s: float = 30.0) -> None:
+    def __init__(
+        self, address: str, heartbeat_timeout_s: float = 30.0, rc_port: int = DEFAULT_RC_PORT
+    ) -> None:
         from pymavlink import mavutil
 
         self._conn: Any = mavutil.mavlink_connection(
@@ -402,6 +437,8 @@ class MavLink:
         )
         if self._conn.wait_heartbeat(timeout=heartbeat_timeout_s) is None:
             raise RefusedError(f"{address} adresinden heartbeat gelmedi")
+        self._rc_target = (SIM_HOST, rc_port)
+        self._rc_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     def _target(self) -> tuple[int, int]:
         return self._conn.target_system, self._conn.target_component
@@ -410,7 +447,11 @@ class MavLink:
         self._conn.mav.param_request_read_send(*self._target(), name.encode(), -1)
 
     def send_rc(self, channels: Sequence[int]) -> None:
-        self._conn.mav.rc_channels_override_send(*self._target(), *channels)
+        self._rc_socket.sendto(encode_rc(channels), self._rc_target)
+
+    def set_param(self, name: str, value: float) -> None:
+        # MAV_PARAM_TYPE_REAL32 = 9; ArduPilot türü kendi tanımından dönüştürür.
+        self._conn.mav.param_set_send(*self._target(), name.encode("ascii"), value, 9)
 
     def set_mode(self, mode: int) -> None:
         self._conn.mav.set_mode_send(self._conn.target_system, 1, mode)

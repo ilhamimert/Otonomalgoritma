@@ -34,7 +34,7 @@ def test_config_points_to_the_safety_file_and_is_consistent() -> None:
         ("BATT_FS_CRT_ACT", LAND_FOR_BATTERY),
         ("FS_OPTIONS", 0),
         ("FENCE_ENABLE", 1),
-        ("RC9_OPTION", 31),
+        ("RC9_OPTION", 0),  # ayrı acil durdurma interlock ile çakışır
         ("RC8_OPTION", 32),
         ("ARMING_RUDDER", 2),
         ("ARMING_SKIPCHK", 0),

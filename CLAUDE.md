@@ -40,9 +40,11 @@ Simüle helikopter → gerçek helikopter        ◄── pilot (TX12, her zama
    işleri: `RC_CHANNELS_OVERRIDE`, `MAV_CMD_DO_SET_SERVO`, `MAV_CMD_DO_MOTOR_TEST`,
    `MAV_CMD_DO_FLIGHTTERMINATION`, havada disarm, uçuşta parametre yazma, zorlamalı (force) arm.
    **Tek istisna, sanal kumanda (`tools/sanal_kumanda.py`, kullanıcı onayı 30.11.2026):** yalnızca
-   simülatörde pilotun kumandasını taklit eder ve bu yüzden RC override gönderebilir. Yalnızca
-   `127.0.0.1` adresine bağlanır ve bağlandığı aracın simülatör olduğunu (`SIM_` parametreleri)
-   denetler; değilse hiçbir şey göndermeden çıkar. Görev yazılımı bu aracı kullanmaz ve içe aktarmaz.
+   simülatörde pilotun kumandasını taklit eder. Kumanda sinyalini simülatörün alıcı girişine (UDP,
+   yalnız `127.0.0.1`) yollar (MAVLink RC override kullanmaz) ve testler için yalnız `SIM_`
+   ayarlarını yazabilir. Yalnızca `127.0.0.1` adresine bağlanır ve bağlandığı aracın simülatör
+   olduğunu (`SIM_` parametreleri) denetler; değilse hiçbir şey göndermeden çıkar. Görev yazılımı
+   bu aracı kullanmaz ve içe aktarmaz.
 2. **Beyaz liste.** Gönderilebilen komutlar kodda tek yerde, beyaz listeyle tanımlanır: konum/hız
    hedefi (`SET_POSITION_TARGET_*`, yalnızca GUIDED modda), kalkış, hız değişikliği, mod değişikliği
    (yalnızca GUIDED, LOITER, RTL, LAND). Listede olmayan komut gönderilmeden reddedilir ve loglanır.
@@ -52,7 +54,7 @@ Simüle helikopter → gerçek helikopter        ◄── pilot (TX12, her zama
    yazılımının gönderebildiği **tek** şeyler bunlardır (`link.py`; testle denetlenir).
 3. **Pilot her zaman üstündür.** Pilot kumandadan mod değiştirirse görev yazılımı o an komut
    göndermeyi bırakır ve geri almaya çalışmaz. Rotoru başlatmak (motor interlock), gerçek araçta
-   arm/disarm (kumanda stick'iyle) ve motoru acil kesmek (kumandadaki anahtar) yalnızca pilotun
+   arm/disarm (kumanda stick'iyle) ve motoru kesmek (kumandadaki interlock anahtarı) yalnızca pilotun
    işidir. Görev yazılımı bunların hiçbirini yapmaz (bölüm 3a).
 4. **Güvenlik ArduPilot'ta.** Geofence (yatay sınır ve irtifa), batarya, kumanda kaybı, yer
    istasyonu kaybı ve EKF failsafe'leri ArduPilot parametreleriyle kurulur. Bizim koddaki kontroller
@@ -106,7 +108,7 @@ numaraları kullanıcının okumasıdır; Claude şartnameyi kendisi okumadı. B
 | Şart | Nasıl karşılanır | Nasıl test edilir |
 | --- | --- | --- |
 | Kumanda bağlantısı koparsa **en geç 5 sn** içinde otomatik güvenlik moduna geçiş. Döner kanatta **yarım gazla kontrollü iniş**; eve dönüş (RTL) seçilemez | ArduPilot kumanda failsafe'i: eylem LAND, zaman aşımı 5 sn'nin çok altında. "Yarım gaz" ifadesinin ArduPilot LAND modunun kontrollü inişiyle karşılanıp karşılanmadığı şartnameden teyit edilir. GPS yokken LAND sürüklenebilir: optik akış konumu gerekir | SITL'de kumanda kaybı benzetimi; süre ölçülür. Gerçekte yerde, pervanesiz/rotor bağlıyken kumanda kapatılarak (yarışmadaki test) |
-| Hakem komutuyla motor kesilebilmeli | Kumandada ayrı anahtar: ArduPilot acil durdurma / motor interlock. Görev yazılımından değil | SITL'de anahtar benzetimi; gerçekte yerde. Havada kesmek helikopteri düşürür: yalnızca hakem ya da pilot kararı |
+| Hakem komutuyla motor kesilebilmeli | Kumandadaki motor interlock anahtarı (ArduPilot helikopterde ayrı acil durdurma bununla birlikte kullanılamıyor). Görev yazılımından değil | SITL'de anahtar benzetimi; gerçekte yerde. Havada kesmek helikopteri düşürür: yalnızca hakem ya da pilot kararı |
 | Arm/disarm **kumanda stick'iyle** | ArduPilot stick ile arm; görev yazılımı gerçek araçta arm etmez | Yerde, rotor bağlıyken |
 | Üzerinde kolay ulaşılan, sisteme güç veren/kesen **entegre anahtar**; harici akım kesiciye dayanmaz; gücü **en geç 2 sn**'de keser | Donanım işi (yazılım değil). Helikopter akımına uygun anahtar seçilmeli; entegrasyonu videoda anlatılacak | Kesme süresi ölçülür (ölçüm yöntemi donanım gelince) |
 | Kumanda-İHA bağlantısı **uçtan uca şifreli** | **Açık risk.** ExpressLRS'in eşleştirme ifadesi kendi belgesine göre parola ya da şifreleme anahtarı değildir; 2022'de kontrolün başka vericiyle ele geçirilebildiğini anlatan bir güvenlik bildirimi yayımlandı. TX12 + ELRS + RP2'nin bu şartı karşıladığı varsayılmaz | Parça almadan önce `iha@tubitak.gov.tr`'ye sorulur ya da şifrelemesi üretici belgesinde yazılı bir sistem seçilir |
@@ -132,8 +134,9 @@ numaraları kullanıcının okumasıdır; Claude şartnameyi kendisi okumadı. B
 1. Serbest Görev'de tek rotorlu helikopterde gaz rotor devrini sabit tutuyor, iniş hatveyle
    (kolektif) yapılıyor. Kumanda kaybında ArduPilot'un LAND modu (sabit devirde, ayarlı hızla dikey
    kontrollü iniş) "yarım gaz - kontrollü iniş" şartını karşılar mı?
-2. Hakem komutuyla gaz kesme, kumandadaki ayrı bir acil durdurma anahtarıyla (rotor motorunu
-   durdurur) yapılabilir mi?
+2. Hakem komutuyla gaz kesme, kumandadaki rotor (motor interlock) anahtarıyla yapılabilir mi?
+   (Anahtar kapatılınca motor durur; ArduPilot helikopterde ayrı bir acil durdurma anahtarı bununla
+   birlikte kullanılamıyor.)
 3. Serbest Görev'de, yer istasyonundan MAVLink komutu gönderilen telemetri hattında uçtan uca
    şifreleme zorunlu mu?
 4. ExpressLRS kumanda bağlantısı uçtan uca şifreleme şartı için kabul ediliyor mu? Edilmiyorsa
@@ -156,8 +159,8 @@ parçası alınmaz.
 
 | İş | Durum | Not |
 | --- | --- | --- |
-| Kumanda kaybında LAND (RTL değil), en geç 5 sn | Yapılacak (SITL'de şu an RTL) | Yeterli sayılacağı TÜBİTAK cevabına bağlı (soru 1, 6) |
-| TX12'de gaz kesme anahtarı | Yapılacak | Kabulü belli değil (soru 2) |
+| Kumanda kaybında LAND (RTL değil), en geç 5 sn | SITL'de geçti (30.11: 1,0-1,1 sn); gerçek alıcıda denenmedi | Yeterli sayılacağı TÜBİTAK cevabına bağlı (soru 1, 6) |
+| TX12'de gaz kesme: motor interlock anahtarı | Ayar hazır, simülatörde denenecek | Kabulü belli değil (soru 2) |
 | Stick ile arm/disarm | Var, korunacak | Simülatörde denendi |
 | WiFi-Link'te WPA2/WPA3 ve güçlü parola | Modül destekliyorsa açılacak | Şartı karşıladığı belli değil (soru 3, 5) |
 | Kart üstündeki Bluetooth | Kapatılacak, kapandığı denetlenecek | Bölüm 8a |
@@ -237,12 +240,12 @@ Her aşama ayrı yapılır. Bitince dur, sonucu göster ve onay bekle.
 | --- | --- | --- |
 | 1 | SITL kurulumu (heli) ve Mission Planner bağlantısı | Simüle heli Mission Planner'dan elle kalkıp, LOITER'da durup iniyor |
 | 2 | Salt okunur bağlantı: telemetri, heartbeat, tazelik, yeniden bağlanma | Konum, irtifa, mod, batarya, EKF okunuyor; bağlantı kesilince algılanıyor. Hiç komut gönderilmiyor |
-| 3 | Güvenlik katmanı: beyaz liste, ön kontroller, pilot üstünlüğü; ArduPilot failsafe, geofence, stick ile arm ve acil motor kesme parametreleri (bölüm 3a) | Yasak komutlar testlerde reddediliyor; SITL'de kumanda kaybı **5 sn içinde LAND**'e geçiriyor (süre ölçülüyor); yer istasyonu kaybı, batarya, geofence, acil kesme anahtarı ve görev yazılımının öldürülmesi doğru tepkiyi veriyor |
+| 3 | Güvenlik katmanı: beyaz liste, ön kontroller, pilot üstünlüğü; ArduPilot failsafe, geofence, stick ile arm ve gaz kesme parametreleri (bölüm 3a) | Yasak komutlar testlerde reddediliyor; SITL'de kumanda kaybı **5 sn içinde LAND**'e geçiriyor (süre ölçülüyor); yer istasyonu kaybı, batarya, geofence, interlock ile gaz kesme ve görev yazılımının öldürülmesi doğru tepkiyi veriyor |
 | 4 | Temel otonom uçuş: GUIDED'da kalkış, noktaya git, bekle, RTL, iniş | SITL'de 10 koşunun 10'u **müdahalesiz** başarılı; pilot mod değiştirince yazılım komut göndermeyi bırakıyor |
 | 5 | Görev planlayıcı: nokta rotası, alan tarama (biçerdöver deseni), görev dosyası | Verilen çokgen alan, ayarlanan örtüşmeyle eksiksiz taranıyor; sınırın dışına çıkılmıyor |
 | 6 | Görüntü işlemeyle birleşme: tespiti işaretle, operatöre sor, onayla konum tut ya da devam et | Kayıtlı ve sahte tespitlerle SITL'de doğru tepki; bayat, `ok` olmayan ve başka oturumdan gelen mesaj yok sayılıyor |
 | 7 | GPS'siz uçuş: optik akış ve lidar ile konum tutma (EKF kaynak ayarı) | SITL'de GPS kapatılınca konum tutuyor ve güvenle iniyor; sapma ölçülüp raporlanıyor |
-| 8 | Gerçek donanıma hazırlık: parametre aktarımı, pervanesiz masa testi, bölüm 3a'daki yer testleri (kumanda kapatma, acil kesme, stick ile arm, güç anahtarı süresi), bağlı (tether) test planı | Parçalar gelince; her adım kullanıcı onayıyla ve sahada kullanıcı tarafından |
+| 8 | Gerçek donanıma hazırlık: parametre aktarımı, pervanesiz masa testi, bölüm 3a'daki yer testleri (kumanda kapatma, interlock ile gaz kesme, stick ile arm, güç anahtarı süresi), bağlı (tether) test planı | Parçalar gelince; her adım kullanıcı onayıyla ve sahada kullanıcı tarafından |
 
 Notlar:
 - Aşama 6 için görüntü işleme göndericisi şu an tek hedefe (panel, `127.0.0.1:5005`) yayın yapıyor;
@@ -324,7 +327,9 @@ Kararlar ve ayar etkileri (30.11.2026; ArduPilot parametreleri Aşama 8'de doğr
 
 - **Aşama 3 kararları (plan: docs/asama-3-plani.md):** görev yazılımı sistem kimliği 245; sanal
   kumanda simülatörün UDP kumanda girişini kullanır ve yalnız simülatörde SIM_ ayarı yazar; bütün
-  failsafe'ler iniş (RTL yok); ayrı acil motor kesme anahtarı (RC9); simülatör sınırı 30 m / 80 m.
+  failsafe'ler iniş (RTL yok); gaz kesme
+  interlock anahtarıyla (ayrı acil durdurma ArduPilot helikopterde interlock ile birlikte yasak);
+  simülatör sınırı 30 m / 80 m.
 
 ## 9. Açık konular
 
