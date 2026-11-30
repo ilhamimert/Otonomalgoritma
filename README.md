@@ -52,7 +52,12 @@ uçurur. Gerçek pilotun yapacaklarını taklit eder:
 .\sitl\baslat.ps1
 .\.venv\Scripts\python.exe tools\sanal_kumanda.py                         # 10 m, 20 sn, 1 uçuş
 .\.venv\Scripts\python.exe tools\sanal_kumanda.py --irtifa 15 --bekle 30 --tekrar 10
+.\.venv\Scripts\python.exe tools\sanal_kumanda.py --kare 50 --bekle 5      # 50 m kenarlı kare
 ```
+
+`--kare` ile helikopter beklemeden sonra burnunun baktığı yöne göre ileri, sağa, geri ve sola gider
+(roll/pitch stickiyle, LOITER modunda); bir kenar 90 sn'de bitmezse uçuş başarısız sayılıp inilir.
+Bu bir gösteri aracıdır; otonom görev değildir.
 
 Güvenlik: araç yalnızca `tcp:127.0.0.1:<port>` adresine bağlanır ve bağlandığı aracın simülatör
 olduğunu `SIM_SPEEDUP` parametresiyle denetler; değilse parametre sorgusu dışında hiçbir şey

@@ -2,7 +2,8 @@
 
 Simülatöre kumanda bağlı olmadığı için helikopteri bu araç uçurur: stick ile arm, kumanda
 anahtarıyla rotoru başlatma (motor interlock), gaz stick'iyle kalkış, LOITER'da bekleme, LAND ile
-iniş. Bunun için RC override gönderir; bu, CLAUDE.md kural 1'in tek istisnasıdır. Güvenlik:
+iniş. `--kare` verilirse beklemeden sonra stickle ileri, sağa, geri ve sola gidip bir kare çizer.
+Bunun için RC override gönderir; bu, CLAUDE.md kural 1'in tek istisnasıdır. Güvenlik:
 
 - Yalnızca `tcp:127.0.0.1:<port>` adresine bağlanır.
 - Bağlanınca önce aracın simülatör olduğunu `SIM_` parametresiyle denetler. Değilse parametre
@@ -11,6 +12,7 @@ iniş. Bunun için RC override gönderir; bu, CLAUDE.md kural 1'in tek istisnas�
 
     .venv\\Scripts\\python.exe tools\\sanal_kumanda.py                 # 10 m, 20 sn bekle, in
     .venv\\Scripts\\python.exe tools\\sanal_kumanda.py --tekrar 10     # Aşama 1 kabul denemesi
+    .venv\\Scripts\\python.exe tools\\sanal_kumanda.py --kare 50       # 50 m kenarlı kare
 
 Çıkış kodları: 0 bütün uçuşlar başarılı, 1 en az bir uçuş başarısız, 2 bağlantı/güvenlik reddi.
 """
@@ -42,6 +44,12 @@ RC_CHANNEL_COUNT = 18
 RELEASE = 65_535  # RC override: bu kanala dokunma
 PWM_LOW, PWM_MID, PWM_HIGH = 1000, 1500, 2000
 CLIMB_PWM = 1750
+TILT_PWM = 150  # kare uçuşunda roll/pitch stickinin ortadan sapması
+LEG_TIMEOUT_S = 90.0  # bir kenar bu sürede bitmezse uçuş başarısız sayılır
+BRAKE_S = 4.0  # kenar sonunda stickler ortada: LOITER frenlesin
+MAX_SQUARE_M = 100.0
+# Kenarlar (ad, roll yönü, pitch yönü). Pitch düşük = ileri, roll yüksek = sağ.
+SQUARE_LEGS = (("ileri", 0, -1), ("sağ", 1, 0), ("geri", 0, 1), ("sol", -1, 0))
 STICK_LOW_LIMIT, STICK_HIGH_LIMIT = 1100, 1900
 TICK_S = 0.1
 HEARTBEAT_PERIOD_S = 1.0
@@ -155,6 +163,7 @@ def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 class Plan:
     altitude_m: float
     hold_s: float
+    square_m: float = 0.0  # 0: kare çizilmez
 
 
 @dataclass
@@ -166,6 +175,8 @@ class Result:
     drift_m: float = 0.0
     altitude_error_m: float = 0.0
     landing_s: float | None = None
+    legs_m: list[float] = field(default_factory=list)
+    return_error_m: float | None = None
 
 
 class VirtualTransmitter:
@@ -185,6 +196,8 @@ class VirtualTransmitter:
         self.throttle = PWM_LOW
         self.yaw = PWM_MID
         self.interlock = False
+        self.roll = PWM_MID
+        self.pitch = PWM_MID
         self._last_heartbeat: float | None = None
 
     # --- güvenlik denetimleri (yalnızca parametre sorgusu gönderir) -----------------------
@@ -215,11 +228,11 @@ class VirtualTransmitter:
     # --- kumanda -----------------------------------------------------------------------
 
     def channels(self) -> list[int]:
-        """Roll, pitch ortada; gaz ve yaw stick'te; interlock anahtarı; diğerlerine dokunulmaz."""
+        """Roll, pitch, gaz ve yaw stick'te; interlock anahtarı; diğerlerine dokunulmaz."""
         if self.interlock_channel is None:
             raise RuntimeError("Önce find_interlock_channel çağrılmalı")
         values = [RELEASE] * RC_CHANNEL_COUNT
-        values[0] = values[1] = PWM_MID
+        values[0], values[1] = self.roll, self.pitch
         values[2], values[3] = self.throttle, self.yaw
         values[self.interlock_channel - 1] = PWM_HIGH if self.interlock else PWM_LOW
         return values
@@ -320,13 +333,49 @@ class VirtualTransmitter:
             return False
 
         self.hold(plan.hold_s, track)
+        if plan.square_m:
+            self.fly_square(plan.square_m, result)
         self.land(result)
         result.success = True
         return result
 
+    def fly_square(self, side_m: float, result: Result) -> None:
+        """Burnun baktığı yöne göre ileri, sağ, geri, sol: her kenarda `side_m` gider."""
+        start = self._here()
+        for name, roll, pitch in SQUARE_LEGS:
+            leg_start = self._here()
+            logger.info("Kare: %s %.0f m", name, side_m)
+            self.roll, self.pitch = PWM_MID + roll * TILT_PWM, PWM_MID + pitch * TILT_PWM
+
+            def far_enough(state: VehicleState, origin: tuple[float, float] = leg_start) -> bool:
+                if not state.armed:
+                    raise FlightError("kare uçarken disarm oldu")
+                if state.lat is None or state.lon is None:
+                    return False
+                return distance_m(*origin, state.lat, state.lon) >= side_m
+
+            try:
+                self.require(f"{name} kenarı", LEG_TIMEOUT_S, far_enough)
+            finally:
+                self.roll = self.pitch = PWM_MID
+            self.hold(BRAKE_S)
+            result.legs_m.append(distance_m(*leg_start, *self._here()))
+        result.return_error_m = distance_m(*start, *self._here())
+        logger.info(
+            "Kare bitti: kenarlar %s m, başlangıca uzaklık %.1f m",
+            ", ".join(f"{leg:.0f}" for leg in result.legs_m),
+            result.return_error_m,
+        )
+
+    def _here(self) -> tuple[float, float]:
+        if self.state.lat is None or self.state.lon is None:
+            raise FlightError("konum bilgisi yok")
+        return self.state.lat, self.state.lon
+
     def land(self, result: Result | None = None) -> None:
         """LAND moduna geçer, inip disarm olana kadar bekler; olmazsa stick ile disarm eder."""
         started = self.clock()
+        self.roll = self.pitch = PWM_MID
         if not self.state.armed:  # yerde ve arm edilmemiş: rotor anahtarı açılmaz
             self.set_sticks(PWM_LOW, interlock=False)
             self.hold(ARM_PAUSE_S)
@@ -427,6 +476,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--irtifa", type=float, default=10.0, help="kalkış irtifası (m)")
     parser.add_argument("--bekle", type=float, default=20.0, help="havada bekleme (sn)")
     parser.add_argument("--tekrar", type=int, default=1, help="art arda uçuş sayısı")
+    parser.add_argument("--kare", type=float, default=0.0, help="kare kenarı (m); 0: yok")
     return parser
 
 
@@ -436,12 +486,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = build_parser().parse_args(argv)
-    if not (0 < args.irtifa <= 100 and 0 <= args.bekle <= 600 and 1 <= args.tekrar <= 100):
-        logger.error("Geçersiz değer: irtifa 0-100 m, bekle 0-600 sn, tekrar 1-100")
+    if not (
+        0 < args.irtifa <= 100
+        and 0 <= args.bekle <= 600
+        and 1 <= args.tekrar <= 100
+        and 0 <= args.kare <= MAX_SQUARE_M
+    ):
+        logger.error("Geçersiz değer: irtifa 0-100 m, bekle 0-600 sn, tekrar 1-100, kare 0-100 m")
         return 2
     try:
         link = MavLink(check_address(args.adres))
-        return run(link, Plan(args.irtifa, args.bekle), args.tekrar)
+        return run(link, Plan(args.irtifa, args.bekle, args.kare), args.tekrar)
     except (RefusedError, OSError) as exc:
         logger.error("Bağlantı reddedildi: %s", exc)
         return 2

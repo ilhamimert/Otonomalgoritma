@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -18,6 +19,11 @@ class FakeClock:
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
+
+
+LAT, LON = -353632610, 1491652300
+M_PER_DEG = 111_195.0
+LON_SCALE = math.cos(math.radians(LAT / 1e7))
 
 
 class FakeHeli:
@@ -45,6 +51,9 @@ class FakeHeli:
         self.armed = False
         self.mode = 0
         self.altitude = 0.0
+        self.north_m = 0.0
+        self.east_m = 0.0
+        self.track: list[tuple[float, float]] = []
         self.rotor = 0.0
         self.arm_stick_s = 0.0
         self.disarm_stick_s = 0.0
@@ -92,7 +101,11 @@ class FakeHeli:
             messages.append(
                 (
                     "GLOBAL_POSITION_INT",
-                    {"relative_alt": self.altitude * 1000, "lat": -353632610, "lon": 1491652300},
+                    {
+                        "relative_alt": self.altitude * 1000,
+                        "lat": LAT + self.north_m / M_PER_DEG * 1e7,
+                        "lon": LON + self.east_m / (M_PER_DEG * LON_SCALE) * 1e7,
+                    },
                 )
             )
         self.pending = []
@@ -118,6 +131,10 @@ class FakeHeli:
         elif self.mode == sk.LOITER and self.rotor >= 1.0:
             rate = 2.0 if throttle > 1600 else (-1.0 if throttle < 1400 else 0.0)
             self.altitude = max(0.0, self.altitude + rate * dt)
+            if self.altitude > 0:  # 150 PWM sapma 3 m/sn; pitch düşük = kuzey (ileri)
+                self.north_m += (1500 - self.rc[1]) / 50 * dt
+                self.east_m += (self.rc[0] - 1500) / 50 * dt
+                self.track.append((self.north_m, self.east_m))
         self.landed_for_s = self.landed_for_s + dt if self.altitude <= 0 else 0.0
         if self.mode == sk.LAND and self.landed_for_s >= 1.0:
             self.armed = False
@@ -246,6 +263,48 @@ def test_unconfirmed_mode_command_is_repeated() -> None:
     assert [v for k, v in heli.sent if k == "mode"].count(sk.LOITER) == 4
 
 
+def test_square_goes_forward_right_back_left_and_returns() -> None:
+    heli, tx = make()
+
+    code = sk.run(heli, sk.Plan(5, 1, square_m=20), 1, tx)
+
+    assert code == 0
+    north = max(n for n, _ in heli.track)
+    east = max(e for _, e in heli.track)
+    assert 20 <= north < 23 and 20 <= east < 23
+    assert math.hypot(heli.north_m, heli.east_m) < 3  # başlangıca döndü
+    assert not heli.armed
+
+
+def test_sticks_are_centred_again_after_the_square() -> None:
+    heli, tx = make()
+
+    sk.run(heli, sk.Plan(5, 1, square_m=10), 1, tx)
+
+    assert heli.rc[:2] == [1500, 1500]
+
+
+def test_without_square_the_helicopter_does_not_move_sideways() -> None:
+    heli, tx = make()
+
+    sk.run(heli, sk.Plan(5, 2), 1, tx)
+
+    assert (heli.north_m, heli.east_m) == (0.0, 0.0)
+
+
+def test_leg_that_never_finishes_fails_and_lands() -> None:
+    heli, tx = make()
+    original = heli.send_rc
+
+    def stuck(channels: Sequence[int]) -> None:
+        original([1500, 1500, *channels[2:]])  # yatay stickler etkisiz
+
+    heli.send_rc = stuck  # type: ignore[method-assign]
+
+    assert sk.run(heli, sk.Plan(5, 1, square_m=20), 1, tx) == 1
+    assert not heli.armed and heli.altitude == 0
+
+
 def test_disarm_during_runup_fails_and_recovers() -> None:
     heli, tx = make({"disarm_during_runup": True})
 
@@ -260,7 +319,10 @@ def test_without_position_the_flight_fails_without_arming() -> None:
     assert not any(kind == "rc" and value[7] == 2000 for kind, value in heli.sent)
 
 
-@pytest.mark.parametrize("args", [["--irtifa", "0"], ["--tekrar", "0"], ["--bekle", "-1"]])
+@pytest.mark.parametrize(
+    "args",
+    [["--irtifa", "0"], ["--tekrar", "0"], ["--bekle", "-1"], ["--kare", "-1"], ["--kare", "101"]],
+)
 def test_invalid_arguments_exit_two(args: list[str]) -> None:
     assert sk.main(args) == 2
 
