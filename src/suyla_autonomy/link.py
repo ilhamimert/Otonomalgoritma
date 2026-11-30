@@ -1,21 +1,22 @@
 """MAVLink bağlantısı: heartbeat, kopma algılama ve yeniden bağlanma.
 
-Bu modülün araca gönderebildiği **yalnızca iki şey** vardır (CLAUDE.md kural 2, okuma istekleri):
+Araca gidebilenler (CLAUDE.md kural 2):
 
-- `HEARTBEAT` ("yer yazılımı burada"),
-- `MAV_CMD_SET_MESSAGE_INTERVAL` (yalnızca `TELEMETRY_MESSAGES` listesindeki mesajlar için).
-
-Uçuş komutu, mod değişikliği, parametre yazma ya da RC override burada yoktur.
+- `HEARTBEAT` ("görev yazılımı burada"),
+- `MAV_CMD_SET_MESSAGE_INTERVAL` (yalnızca `TELEMETRY_MESSAGES` listesindeki mesajlar için),
+- `PARAM_REQUEST_READ` (yalnızca denetlenecek güvenlik ayarları için; **yazma yok**),
+- `commands.encode` ile üretilen beyaz listedeki komutlar (yalnız `safety.SafetyGate` ister).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
+from suyla_autonomy.commands import ALLOWED_METHODS, Command, encode
 from suyla_autonomy.config import ConnectionConfig, TelemetryConfig
 
 logger = logging.getLogger(__name__)
@@ -31,10 +32,12 @@ TELEMETRY_MESSAGES = {
 SET_MESSAGE_INTERVAL = 511  # MAV_CMD_SET_MESSAGE_INTERVAL
 US_PER_S = 1_000_000
 HEARTBEAT_PERIOD_S = 1.0
+# Hepsi birden istenirse araç bir kısmını yanıtlamıyor (simülatörde görüldü): küçük gruplar.
+PARAM_BATCH = 6
+PARAM_PERIOD_S = 0.5
 AUTOPILOT_COMPONENT = 1
 GCS_TYPE = 6  # MAV_TYPE_GCS
 AUTOPILOT_INVALID = 8  # MAV_AUTOPILOT_INVALID
-SOURCE_SYSTEM = 255
 SOURCE_COMPONENT = 191  # MAV_COMP_ID_ONBOARD_COMPUTER (görev yazılımı)
 
 
@@ -57,25 +60,29 @@ class Transport(Protocol):
 
     def request_message(self, message_id: int, rate_hz: float) -> None: ...
 
+    def request_param(self, name: str) -> None: ...
+
+    def send_command(self, command: Command) -> None: ...
+
     def poll(self) -> list[Message]: ...
 
     def close(self) -> None: ...
 
 
-TransportFactory = Callable[[str], Transport]
+TransportFactory = Callable[[ConnectionConfig], Transport]
 
 
 class MavTransport:
     """pymavlink üzerinden TCP bağlantısı; yalnızca otopilot bileşeninin mesajlarını verir."""
 
-    def __init__(self, address: str, connection: Any = None) -> None:
+    def __init__(self, config: ConnectionConfig, connection: Any = None) -> None:
         if connection is None:
             try:
                 from pymavlink import mavutil
 
                 connection = mavutil.mavlink_connection(
-                    address,
-                    source_system=SOURCE_SYSTEM,
+                    config.address,
+                    source_system=config.source_system,
                     source_component=SOURCE_COMPONENT,
                     retries=1,  # kütüphane beklemesin: yeniden deneme `Link` işidir
                 )
@@ -115,6 +122,23 @@ class MavTransport:
         except OSError as exc:
             raise LinkError(f"Telemetri istenemedi: {exc}") from exc
 
+    def request_param(self, name: str) -> None:
+        try:
+            self._connection.mav.param_request_read_send(
+                self._connection.target_system, AUTOPILOT_COMPONENT, name.encode("ascii"), -1
+            )
+        except OSError as exc:
+            raise LinkError(f"Ayar istenemedi: {exc}") from exc
+
+    def send_command(self, command: Command) -> None:
+        call = encode(command, self._connection.target_system)
+        if call.method not in ALLOWED_METHODS:
+            raise ValueError(f"İzinli olmayan gönderim yöntemi: {call.method}")
+        try:
+            getattr(self._connection.mav, call.method)(*call.args)
+        except OSError as exc:
+            raise LinkError(f"Komut gönderilemedi: {exc}") from exc
+
     def poll(self) -> list[Message]:
         messages: list[Message] = []
         try:
@@ -143,7 +167,13 @@ class Link:
         connection: ConnectionConfig,
         telemetry: TelemetryConfig,
         factory: TransportFactory = MavTransport,
+        params: Collection[str] = (),
     ) -> None:
+        """`params`: araçtan okunup denetlenecek ayar adları."""
+        self._params = tuple(params)
+        self._received_params: set[str] = set()
+        self._last_param_request: float | None = None
+        self._param_cursor = 0
         self._config = connection
         self._rate_hz = telemetry.rate_hz
         self._factory = factory
@@ -159,6 +189,20 @@ class Link:
     def heartbeat_age_s(self, now: float) -> float | None:
         return None if self._last_heartbeat is None else now - self._last_heartbeat
 
+    @property
+    def params_complete(self) -> bool:
+        return set(self._params) <= self._received_params
+
+    def send_command(self, command: Command) -> None:
+        """Komutu iletir. Yalnız `safety.SafetyGate` çağırmalıdır.
+
+        Raises:
+            LinkError: Bağlantı yok ya da gönderilemedi.
+        """
+        if self._transport is None or self.state is not LinkState.CONNECTED:
+            raise LinkError("bağlantı yok")
+        self._transport.send_command(command)
+
     def step(self, now: float) -> list[Message]:
         """Gerekirse bağlanır, heartbeat yollar, gelen mesajları döndürür."""
         if self._transport is None:
@@ -172,6 +216,11 @@ class Link:
             messages = self._transport.poll()
             if any(self._is_vehicle_heartbeat(m) for m in messages):
                 self._on_heartbeat(now)
+            if self.state is LinkState.CONNECTED:
+                self._request_params(now)
+            self._received_params.update(
+                str(m.data["param_id"]) for m in messages if m.kind == "PARAM_VALUE"
+            )
             due = now - self._last_request >= self._config.request_interval_s
             if self.state is LinkState.CONNECTED and due:
                 self._request_telemetry(now)
@@ -198,7 +247,7 @@ class Link:
 
     def _open(self, now: float) -> None:
         try:
-            self._transport = self._factory(self._config.address)
+            self._transport = self._factory(self._config)
         except LinkError as exc:
             logger.debug("%s", exc)
             self._next_attempt = now + self._config.reconnect_delay_s
@@ -207,6 +256,9 @@ class Link:
         self._opened_at = now
         self._last_heartbeat = None
         self._last_sent = None
+        self._received_params = set()
+        self._last_param_request = None
+        self._param_cursor = 0
 
     def _on_heartbeat(self, now: float) -> None:
         self._last_heartbeat = now
@@ -221,6 +273,20 @@ class Link:
         for message_id in TELEMETRY_MESSAGES:
             self._transport.request_message(message_id, self._rate_hz)
         self._last_request = now
+
+    def _request_params(self, now: float) -> None:
+        """Henüz gelmeyen ayarlardan sıradaki grubu ister (gelene kadar yinelenir)."""
+        assert self._transport is not None
+        if self._last_param_request is not None and now - self._last_param_request < PARAM_PERIOD_S:
+            return
+        missing = [name for name in self._params if name not in self._received_params]
+        if not missing:
+            return
+        start = self._param_cursor % len(missing)
+        for name in (missing[start:] + missing[:start])[:PARAM_BATCH]:
+            self._transport.request_param(name)
+        self._param_cursor = start + PARAM_BATCH
+        self._last_param_request = now
 
     def _timed_out(self, now: float) -> bool:
         if self.state is LinkState.CONNECTED:

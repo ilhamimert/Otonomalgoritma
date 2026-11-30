@@ -1,0 +1,2 @@
+# Yalnız simülatör: 2S dolu batarya (varsayılan SITL bataryası 3S benzeri).
+SIM_BATT_VOLTAGE 8.4

@@ -1,6 +1,7 @@
 """Komut satırı girişi: `python -m suyla_autonomy`.
 
-Aşama 2: araca bağlanır ve durumunu yazar. **Salt okunur**: uçuş komutu göndermez.
+Aşama 3: araca bağlanır, durumunu yazar ve güvenlik ayarlarını denetler. Güvenlik kapısı yalnız
+gözler; bu sürümde **uçuş komutu üreten kod yoktur**.
 `Ctrl+C` ile çıkılır. Çıkış kodları: 0 en az bir kez bağlanıldı, 1 hiç bağlanılamadı,
 2 yapılandırma/argüman hatası.
 """
@@ -12,12 +13,19 @@ import io
 import logging
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from suyla_autonomy.config import AppConfig, ConfigError, load_config
 from suyla_autonomy.link import Link, LinkState, MavTransport, TransportFactory
+from suyla_autonomy.safety import (
+    SafetyGate,
+    check_consistency,
+    check_params,
+    load_expected_params,
+    unverified_params,
+)
 from suyla_autonomy.vehicle import Snapshot, VehicleState
 
 logger = logging.getLogger("suyla_autonomy")
@@ -25,6 +33,7 @@ logger = logging.getLogger("suyla_autonomy")
 LOOP_SLEEP_S = 0.05
 DEFAULT_CONFIG = Path("config.yaml")
 UNKNOWN = "-"
+PARAM_TIMEOUT_S = 10.0  # ayarlar bu sürede okunamazsa eksikler bildirilir
 
 Clock = Callable[[], float]
 
@@ -69,9 +78,18 @@ def run(
     factory: TransportFactory = MavTransport,
     clock: Clock = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    expected: Mapping[str, float] | None = None,
 ) -> int:
-    """`seconds` kadar (0: durdurulana kadar) bağlantıyı yürütür ve durumu yazar."""
-    link = Link(config.connection, config.telemetry, factory)
+    """`seconds` kadar (0: durdurulana kadar) bağlantıyı yürütür ve durumu yazar.
+
+    `expected` verilirse her bağlantıda araçtaki güvenlik ayarları bununla karşılaştırılır.
+    """
+    expected = expected or {}
+    link = Link(config.connection, config.telemetry, factory, tuple(expected))
+    gate = SafetyGate(config.safety, link)
+    checked_connection = 0  # ayarları denetlenmiş bağlantı numarası
+    connected_since = 0.0
+    seen_connection = 0
     vehicle = VehicleState(config.telemetry.stale_after_s)
     started = clock()
     next_report = started
@@ -87,6 +105,17 @@ def run(
                     logger.info("ArduPilot: %s", message.data["text"])
                 vehicle.update(message, now)
             snapshot = vehicle.snapshot(now)
+            gate.observe(snapshot, link.state is LinkState.CONNECTED)
+            if link.connections != seen_connection:
+                seen_connection, connected_since = link.connections, now
+            if (
+                expected
+                and link.state is LinkState.CONNECTED
+                and checked_connection != link.connections
+                and (link.params_complete or now - connected_since >= PARAM_TIMEOUT_S)
+            ):
+                checked_connection = link.connections
+                _report_params(expected, vehicle.params)
             if snapshot.position_ready != ready:
                 ready = snapshot.position_ready
                 logger.info("Konum %s", "hazır" if ready else "artık hazır değil")
@@ -99,6 +128,19 @@ def run(
     finally:
         link.close()
     return 0 if link.connections else 1
+
+
+def _report_params(expected: Mapping[str, float], actual: Mapping[str, float]) -> None:
+    problems = check_params(expected, actual)
+    skipped = unverified_params(expected, actual)
+    for name in skipped:
+        logger.warning("%s simülatörde yok: gerçek kartta ayrıca denetlenmeli", name)
+    if not problems:
+        logger.info("Güvenlik ayarları doğrulandı (%d ayar)", len(expected) - len(skipped))
+        return
+    logger.error("Güvenlik ayarları UYUMSUZ (%d): araç uçuşa hazır sayılmaz", len(problems))
+    for problem in problems:
+        logger.error("  %s", problem)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -123,11 +165,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = load_config(args.config)
         if args.adres is not None:
             config = replace(config, connection=replace(config.connection, address=args.adres))
+        expected = load_expected_params(Path(config.safety.param_file))
+        problems = check_consistency(config.safety, config.connection.source_system, expected)
+        if problems:
+            raise ConfigError("; ".join(problems))
     except ConfigError as exc:
         logger.error("Yapılandırma hatası: %s", exc)
         return 2
     logging.getLogger().setLevel(config.logging.numeric_level)
-    return run(config, args.saniye)
+    return run(config, args.saniye, expected=expected)
 
 
 if __name__ == "__main__":

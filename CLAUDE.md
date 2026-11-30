@@ -322,6 +322,10 @@ Kararlar ve ayar etkileri (30.11.2026; ArduPilot parametreleri Aşama 8'de doğr
   nesne türünü (araç, drone vb.) alanda arayıp konumunu raporlama. Aynı tarama altyapısı, farklı
   sınıf süzgeci. Tespit tek başına manevra başlatmaz (kural 7).
 
+- **Aşama 3 kararları (plan: docs/asama-3-plani.md):** görev yazılımı sistem kimliği 245; sanal
+  kumanda simülatörün UDP kumanda girişini kullanır ve yalnız simülatörde SIM_ ayarı yazar; bütün
+  failsafe'ler iniş (RTL yok); ayrı acil motor kesme anahtarı (RC9); simülatör sınırı 30 m / 80 m.
+
 ## 9. Açık konular
 
 Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.

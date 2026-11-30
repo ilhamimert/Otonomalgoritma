@@ -8,6 +8,7 @@ connection:
   connect_timeout_s: 10.0       # bağlanınca ilk heartbeat bu sürede gelmezse yeniden denenir
   reconnect_delay_s: 2.0        # denemeler arası bekleme
   request_interval_s: 10.0      # telemetri isteği bu aralıkla yinelenir (kart yeniden açılırsa)
+  source_system: 245            # bu yazılımın MAVLink kimliği; ayar dosyasındaki MAV_GCS_SYSID ile aynı
 
 telemetry:
   rate_hz: 4.0                  # istenen konum/durum mesajı hızı
@@ -15,6 +16,12 @@ telemetry:
 
 display:
   interval_s: 1.0               # durum satırı aralığı
+
+safety:                         # güvenlik kapısı; ArduPilot sınırlarının altında ek önlem
+  max_altitude_m: 25.0          # uçuş alanı tavanının (FENCE_ALT_MAX - FENCE_MARGIN) altında
+  min_voltage_v: 6.8            # bunun altında yeni hedef gönderilmez (BATT_LOW_VOLT 6.6)
+  max_speed_m_s: 5.0
+  param_file: sitl/suyla-guvenlik.parm   # araçtaki güvenlik ayarları bununla karşılaştırılır
 
 logging:
   level: INFO                   # DEBUG | INFO | WARNING | ERROR

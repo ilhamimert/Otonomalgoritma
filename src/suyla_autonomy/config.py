@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -15,6 +15,7 @@ import yaml
 LOCAL_ADDRESS = re.compile(r"tcp:127\.0\.0\.1:(\d{1,5})")
 MAX_PORT = 65_535
 MAX_RATE_HZ = 50.0
+MIN_SYSTEM_ID, MAX_SYSTEM_ID = 1, 254  # 255 yer istasyonlarının varsayılanıdır
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 
@@ -37,6 +38,7 @@ class ConnectionConfig:
     connect_timeout_s: float = 10.0
     reconnect_delay_s: float = 2.0
     request_interval_s: float = 10.0
+    source_system: int = 245  # MAVLink sistem kimliği; MAV_GCS_SYSID ile aynı olmalı
 
     def __post_init__(self) -> None:
         match = LOCAL_ADDRESS.fullmatch(self.address)
@@ -44,6 +46,11 @@ class ConnectionConfig:
             raise ConfigError(
                 "connection.address yalnızca bu bilgisayardaki simülatör olabilir "
                 f"(tcp:127.0.0.1:<port>): {self.address!r}"
+            )
+        if not MIN_SYSTEM_ID <= self.source_system <= MAX_SYSTEM_ID:
+            raise ConfigError(
+                f"connection.source_system {MIN_SYSTEM_ID}-{MAX_SYSTEM_ID} olmalı (255 yer "
+                f"istasyonlarınındır): {self.source_system}"
             )
         _positive(
             "connection",
@@ -92,14 +99,40 @@ class LoggingConfig:
 
 
 @dataclass(frozen=True)
+class SafetyConfig:
+    """Güvenlik kapısının sınırları ve denetlenecek ayar dosyası.
+
+    Bunlar ArduPilot'taki sınırların **altında** kalan ek önlemlerdir (CLAUDE.md kural 4).
+    """
+
+    max_altitude_m: float = 25.0
+    min_voltage_v: float = 6.8
+    max_speed_m_s: float = 5.0
+    param_file: str = "sitl/suyla-guvenlik.parm"  # config.yaml klasörüne göre
+
+    def __post_init__(self) -> None:
+        _positive(
+            "safety",
+            max_altitude_m=self.max_altitude_m,
+            min_voltage_v=self.min_voltage_v,
+            max_speed_m_s=self.max_speed_m_s,
+        )
+        if not self.param_file.strip():
+            raise ConfigError("safety.param_file boş olamaz")
+
+
+@dataclass(frozen=True)
 class AppConfig:
     connection: ConnectionConfig = field(default_factory=ConnectionConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     display: DisplayConfig = field(default_factory=DisplayConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
+    safety: SafetyConfig = field(default_factory=SafetyConfig)
 
 
-_Section = TypeVar("_Section", ConnectionConfig, TelemetryConfig, DisplayConfig, LoggingConfig)
+_Section = TypeVar(
+    "_Section", ConnectionConfig, TelemetryConfig, DisplayConfig, LoggingConfig, SafetyConfig
+)
 
 
 def _build(cls: type[_Section], raw: Any, name: str) -> _Section:
@@ -138,6 +171,7 @@ def parse_config(raw: Any) -> AppConfig:
         telemetry=_build(TelemetryConfig, raw.get("telemetry"), "telemetry"),
         display=_build(DisplayConfig, raw.get("display"), "display"),
         logging=_build(LoggingConfig, raw.get("logging"), "logging"),
+        safety=_build(SafetyConfig, raw.get("safety"), "safety"),
     )
 
 
@@ -151,4 +185,6 @@ def load_config(path: Path) -> AppConfig:
         raw = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise ConfigError(f"Yapılandırma okunamadı: {path} ({exc})") from exc
-    return parse_config(raw)
+    config = parse_config(raw)
+    param_file = str((path.resolve().parent / config.safety.param_file).resolve())
+    return replace(config, safety=replace(config.safety, param_file=param_file))

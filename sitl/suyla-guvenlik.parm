@@ -1,0 +1,58 @@
+# SUYLA güvenlik ayarları: simülatör ve gerçek kart için tek kaynak.
+# Davranışlar ArduPilot 7881f752 kaynağında okundu; simülatörde tek tek denenmedi (Aşama 3, S1-S13).
+# Hiçbir arıza eylemi RTL (eve dönüş) ya da terminate seçmez.
+# Bu dosyada yalnız AD ve DEĞER satırları ile satır başında # olan açıklamalar vardır.
+# Gerçek kartta yüklemeden önce gözden geçirin (sınır ve batarya değerleri sahaya bağlıdır).
+
+# Kumanda kaybı: 1 sn sonra algılanır, hemen iniş (3 = her zaman LAND). Yarışma şartı <= 5 sn.
+FS_THR_ENABLE 3
+FS_THR_VALUE 975
+RC_FS_TIMEOUT 1
+
+# AUTO/GUIDED ve pilot modlarında "devam et" istisnaları kapalı: kayıpta her modda iniş.
+FS_OPTIONS 0
+
+# Yer istasyonu (görev yazılımı) kaybı: 5 sn sonra iniş (5 = LAND).
+FS_GCS_ENABLE 5
+FS_GCS_TIMEOUT 5
+
+# Yalnız görev yazılımı (sistem kimliği 245) yer istasyonu sayılır.
+MAV_GCS_SYSID 245
+MAV_GCS_SYSID_HI 0
+MAV_OPTIONS 0
+
+# 32 (varsayılan) + 2 (MAVLink RC override yok sayılır): kumandayı yalnız gerçek alıcı sürer.
+RC_OPTIONS 34
+
+# Batarya 2S (8.4 V dolu). Düşük ve kritik eşiklerde iniş (1 = LAND).
+BATT_LOW_VOLT 6.6
+BATT_CRT_VOLT 6.2
+BATT_FS_LOW_ACT 1
+BATT_FS_CRT_ACT 1
+BATT_LOW_TIMER 10
+BATT_FS_VOLTSRC 0
+BATT_ARM_VOLT 7.4
+
+# Uçuş alanı: tavan + daire (3), ihlalde her zaman iniş (2). Sınır değerleri SİMÜLATÖR içindir.
+FENCE_ENABLE 1
+FENCE_TYPE 3
+FENCE_ACTION 2
+FENCE_ALT_MAX 30
+FENCE_RADIUS 80
+FENCE_MARGIN 2
+FENCE_OPTIONS 0
+
+# Kumanda anahtarları: 8 = motor interlock, 9 = acil motor kesme (havada helikopteri düşürür).
+RC8_OPTION 32
+RC9_OPTION 31
+
+# Stick ile arm/disarm korunur; ön kontroller atlanmaz.
+ARMING_RUDDER 2
+ARMING_SKIPCHK 0
+
+FLTMODE_CH 5
+FS_EKF_ACTION 1
+FS_CRASH_CHECK 1
+
+# Karttaki eşleştirmesiz Bluetooth (SERIAL8) kapalı. Gerçek kartta bağlanılamadığı ayrıca denetlenir.
+SERIAL8_PROTOCOL -1

@@ -108,6 +108,7 @@ class VehicleState:
     def __init__(self, stale_after_s: float) -> None:
         self._stale_after_s = stale_after_s
         self._values: dict[str, tuple[float, Any]] = {}
+        self.params: dict[str, float] = {}  # okunan ayarlar (zamanla eskimez)
 
     def update(self, message: Message, now: float) -> None:
         data = message.data
@@ -128,12 +129,15 @@ class VehicleState:
             self._set("gps", gps, now)
         elif message.kind == "EKF_STATUS_REPORT":
             self._set("ekf_flags", int(data["flags"]), now)
+        elif message.kind == "PARAM_VALUE":
+            self.params[str(data["param_id"])] = float(data["param_value"])
         elif message.kind == "EXTENDED_SYS_STATE":
             self._set("landed", LANDED.get(int(data["landed_state"])), now)
 
     def clear(self) -> None:
         """Bağlantı koptuğunda bütün bilgi geçersizdir."""
         self._values.clear()
+        self.params.clear()
 
     def snapshot(self, now: float) -> Snapshot:
         return Snapshot(

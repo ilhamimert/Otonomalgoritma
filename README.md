@@ -102,6 +102,31 @@ Denendi (30.11.2026, simülatör): sanal kumanda uçururken bütün uçuş izlen
 ArduPilot'un "is using GPS" mesajından 0,2 sn sonra geldi; simülatör kapatılıp açılınca kopma
 algılandı ve yeniden bağlanıldı. Gerçek uçuş kartı ve WiFi-Link ile denenmedi.
 
+## Aşama 3: Güvenlik katmanı (sürüyor, adım 1-3 / 9)
+
+**Henüz hiçbir failsafe simülatörde tetiklenip denenmedi.** Şu ana kadar yapılanlar: ayarlar, komut
+izin listesi, güvenlik kapısı ve ayar denetimi. Plan: [docs/asama-3-plani.md](docs/asama-3-plani.md).
+
+```powershell
+.\sitlaslat.ps1 -Guvenlik -Yeni      # güvenlik ayarlarıyla simülatör (2S batarya)
+.\.venv\Scripts\python.exe -m suyla_autonomy     # "Güvenlik ayarları doğrulandı" yazmalı
+```
+
+- [sitl/suyla-guvenlik.parm](sitl/suyla-guvenlik.parm): simülatör ve gerçek kart için tek ayar
+  kaynağı (arıza durumlarının hepsi iniş). Program her bağlantıda araçtaki değerleri bununla
+  karşılaştırır; uyumsuzsa `ERROR` yazar. `SERIAL8_PROTOCOL` (kartın Bluetooth portu) simülatörde
+  yoktur; gerçek kartta ayrıca denetlenmelidir.
+- [commands.py](src/suyla_autonomy/commands.py): gönderilebilecek komutların tek listesi (GUIDED,
+  LOITER, RTL, LAND modu; kalkış; hız; konum hedefi). Motor, servo, arm/disarm, RC override ve ayar
+  yazma yoktur.
+- [safety.py](src/suyla_autonomy/safety.py): komutların tek çıkış kapısı. Bilgi eskiyse, araç arm
+  edilmemişse ya da sınırlar aşılıyorsa reddeder; pilot (ya da ArduPilot'un failsafe'i) modu
+  değiştirirse **kilitlenir** ve yalnız araç yerde ve disarm iken açılır. Bu sürümde komut üreten
+  kod yoktur: kapı yalnız gözler.
+- Görev yazılımı artık sistem kimliği **245** ile bağlanır (255 yer istasyonlarınındır).
+- `-Guvenlik` açıkken sanal kumanda çalışmaz (MAVLink kumanda taklidi yok sayılır); adım 4'te
+  simülatörün kumanda girişine geçecek.
+
 ## Kamera açısı hesabı
 
 [tools/kamera_acisi.py](tools/kamera_acisi.py) lens, irtifa ve eğime göre bir insanın görüntüde kaç

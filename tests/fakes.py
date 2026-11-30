@@ -6,6 +6,11 @@ from typing import Any
 
 from suyla_autonomy.link import LinkError, Message
 
+
+def param(name: str, value: float) -> Message:
+    return Message("PARAM_VALUE", {"param_id": name, "param_value": value})
+
+
 EKF_GOOD = 1 | 2 | 4 | 8 | 16 | 32
 EKF_NO_GPS = 1 | 4 | 32 | 128  # sabit konum kipi
 
@@ -57,6 +62,8 @@ class FakeTransport:
         self.error: str | None = None
         self.heartbeats = 0
         self.requests: list[tuple[int, float]] = []
+        self.param_requests: list[str] = []
+        self.sent: list[Any] = []
         self.closed = False
 
     def send_heartbeat(self) -> None:
@@ -64,6 +71,12 @@ class FakeTransport:
 
     def request_message(self, message_id: int, rate_hz: float) -> None:
         self.requests.append((message_id, rate_hz))
+
+    def request_param(self, name: str) -> None:
+        self.param_requests.append(name)
+
+    def send_command(self, command: Any) -> None:
+        self.sent.append(command)
 
     def poll(self) -> list[Message]:
         if self.error:
@@ -82,8 +95,8 @@ class Factory:
         self.items = list(transports)
         self.calls: list[Any] = []
 
-    def __call__(self, address: str) -> FakeTransport:
-        self.calls.append(address)
+    def __call__(self, config: Any) -> FakeTransport:
+        self.calls.append(config.address)
         item = self.items.pop(0) if self.items else None
         if item is None:
             raise LinkError("açılamadı")

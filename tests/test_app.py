@@ -6,7 +6,18 @@ import logging
 from pathlib import Path
 
 import pytest
-from fakes import Clock, Factory, FakeTransport, battery, ekf, gps, heartbeat, landed, position
+from fakes import (
+    Clock,
+    Factory,
+    FakeTransport,
+    battery,
+    ekf,
+    gps,
+    heartbeat,
+    landed,
+    param,
+    position,
+)
 
 from suyla_autonomy.__main__ import format_status, main, run
 from suyla_autonomy.config import (
@@ -132,3 +143,55 @@ def test_bad_arguments_exit_two(argv: list[str], monkeypatch: pytest.MonkeyPatch
     monkeypatch.chdir(REPO_CONFIG.parent)
 
     assert main(argv) == 2
+
+
+def run_with_params(
+    caplog: pytest.LogCaptureFixture, received: dict[str, float], seconds: float = 12.0
+) -> FakeTransport:
+    clock, transport = Clock(), FakeTransport()
+    transport.queue = [param(name, value) for name, value in received.items()]
+    with caplog.at_level(logging.INFO):
+        run(AppConfig(), seconds, Factory(transport), clock, clock.sleep, {"A": 1.0, "B": 2.0})
+    return transport
+
+
+def test_safety_settings_are_requested_and_confirmed(caplog: pytest.LogCaptureFixture) -> None:
+    transport = run_with_params(caplog, {"A": 1.0, "B": 2.0}, 1.0)
+
+    assert transport.param_requests == ["A", "B"]
+    assert "Güvenlik ayarları doğrulandı (2 ayar)" in caplog.text
+    assert transport.sent == []  # komut gönderilmez
+
+
+def test_wrong_and_missing_settings_are_reported(caplog: pytest.LogCaptureFixture) -> None:
+    transport = run_with_params(caplog, {"A": 5.0})
+
+    assert "UYUMSUZ (2)" in caplog.text
+    assert "B: okunamadı" in caplog.text
+    assert transport.param_requests.count("B") >= 2  # gelene kadar yinelenir
+    assert transport.param_requests.count("A") == 1
+
+
+def test_inconsistent_settings_stop_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "x.parm").write_text("MAV_GCS_SYSID 255\n", encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text("safety:\n  param_file: x.parm\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["--config", str(config)]) == 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"connection": {"source_system": 255}},
+        {"connection": {"source_system": 0}},
+        {"safety": {"max_altitude_m": 0}},
+        {"safety": {"param_file": " "}},
+    ],
+)
+def test_invalid_safety_values_are_rejected(raw: object) -> None:
+    with pytest.raises(ConfigError):
+        parse_config(raw)
