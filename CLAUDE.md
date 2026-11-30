@@ -145,27 +145,26 @@ port. Kumanda + telemetri + görüntü tek kutuda sistemler iki sorunu birden ç
 dijitale geçer ve görüntü işlemenin uyarlanması gerekir. Cevap gelene kadar telemetri ve kumanda
 parçası alınmaz.
 
-## 4. Proje yapısı (önerilen, henüz oluşturulmadı)
+## 4. Proje yapısı
+
+Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). `src/` henüz yok; diğerleri var.
 
 ```text
 otonom-ucus/
-├── CLAUDE.md
-└── suyla-autonomy/
-    ├── src/suyla_autonomy/
-    │   ├── __main__.py
-    │   ├── config.py       # config.yaml okunur ve doğrulanır
-    │   ├── link.py         # MAVLink bağlantısı, heartbeat, yeniden bağlanma
-    │   ├── vehicle.py      # araç durumu: konum, irtifa, mod, batarya, EKF, tazelik
-    │   ├── safety.py       # beyaz liste, ön kontroller, pilot üstünlüğü, tazelik
-    │   ├── commands.py     # izinli komutlar (yalnızca safety üzerinden)
-    │   ├── mission.py      # görev durum makinesi
-    │   ├── planner.py      # rota ve tarama deseni
-    │   └── vision_link.py  # görüntü işleme UDP mesajlarını okur (şema v1)
-    ├── sitl/               # SITL parametreleri ve başlatma betikleri
-    ├── tests/
-    ├── config.yaml
-    ├── pyproject.toml
-    └── README.md
+├── CLAUDE.md, README.md, pyproject.toml, .gitignore
+├── src/suyla_autonomy/     # görev yazılımı (Aşama 2'den itibaren)
+│   ├── __main__.py
+│   ├── config.py           # config.yaml okunur ve doğrulanır
+│   ├── link.py             # MAVLink bağlantısı, heartbeat, yeniden bağlanma
+│   ├── vehicle.py          # araç durumu: konum, irtifa, mod, batarya, EKF, tazelik
+│   ├── safety.py           # beyaz liste, ön kontroller, pilot üstünlüğü, tazelik
+│   ├── commands.py         # izinli komutlar (yalnızca safety üzerinden)
+│   ├── mission.py          # görev durum makinesi
+│   ├── planner.py          # rota ve tarama deseni
+│   └── vision_link.py      # görüntü işleme UDP mesajlarını okur (şema v1)
+├── tools/sanal_kumanda.py  # yalnız simülatör: pilot taklidi (kural 1 istisnası)
+├── sitl/                   # indir.ps1, baslat.ps1, SHA256SUMS.txt; ardupilot-bin/ Git dışı
+└── tests/
 ```
 
 Görev durum makinesi:
@@ -231,6 +230,67 @@ Notlar:
 - Her aşama sonunda nasıl çalıştırılacağını README'ye yaz ve kodu kısaca öğretici biçimde açıkla.
 - Commit yalnızca kullanıcı isteyince yapılır.
 
+## 8a. Elektronik parçalar (kullanıcının final listesi, 30.11.2026)
+
+Henüz elde değil; çoğu satın alınacak. Model adları kullanıcının listesinden; özellikler üretici
+belgesinden doğrulanmadı.
+
+| # | Parça | Görev |
+| --- | --- | --- |
+| 12 | MicoAir743 v2 | Uçuş kartı (ArduPilot Heli) |
+| 2 | A2212 1400KV fırçasız motor + EMAX Simon 30A ESC | Ana rotor |
+| 3 | T-Motor M1103 8000KV + BLHeli Seri 30A ESC | Kuyruk rotoru, doğrudan sürüş (sabit hatveli motorlu kuyruk) |
+| 15 | Emax ES3054HV servo ×3 | Swashplate (salıncak plakası) |
+| 7 | Molicel INR18650 P30B ×2 | Batarya (2 hücre; seri bağlanırsa 2S) |
+| 13 | RadioMaster RP2 V2 (ELRS) | Kumanda alıcısı; şifreleme şartı açık konu (bölüm 3a) |
+| 18 | RadioMaster TX12 Mark II | Kumanda (elde) |
+| 16 | MicoAir WiFi-Link | Telemetri (MAVLink) |
+| 14 | FlyFishRC M10QMC-5883L | GPS + pusula |
+| 10 | MicoAir MTF-01P | Optik akış + lidar (GPS'siz uçuş) |
+| 8 | Caddx Ant | Analog kamera |
+| 9 | TBS Unify Pro32 Nano 5.8G | Video vericisi |
+| 17 | RC832 | Video alıcısı (yer) |
+| 11 | USB 2.0 AV yakalama kartı (Derwell) | Görüntüyü bilgisayara alır |
+| 24 | Kablo, XT30, makaron | Bağlantı |
+
+Kararlar ve ayar etkileri (30.11.2026; ArduPilot parametreleri Aşama 8'de doğrulanacak):
+
+- **Salıncak plakası: H3-120** (`H_SW_TYPE = 3`, ArduPilot varsayılanı; kaynak kodda doğrulandı).
+  Servo bağlantıları plakanın çevresinde **120° aralıkla**: servo 1 burnun **60° solunda**, servo 2
+  burnun **60° sağında**, servo 3 **tam arkada** (180°). Faz açısı 0. Gerekçe: en yaygın, en çok
+  belgelenen düzen; üç servo eşit yük taşır. CNC salıncak plakası ve servo yerleşimi buna göre
+  tasarlanır. Yön ve işaretler (sol/sağ, ters servo) masada servo testiyle doğrulanır.
+- **Kuyruk:** ayrı motorla doğrudan sürüş, sabit hatve (DDFP).
+- **Seri portlar** (MicoAir743 v2: 8 UART, 11 PWM çıkışı; ArduPilot donanım tanımından):
+
+  | Port | Kartın varsayılanı | Bizim kullanım |
+  | --- | --- | --- |
+  | SERIAL1 (UART1) | MAVLink2 | MicoAir WiFi-Link (telemetri) |
+  | SERIAL3 (UART3) | GPS | M10QMC GPS |
+  | SERIAL4 (UART4) | MAVLink2 | MTF-01P (protokolü sensör belgesinden) |
+  | SERIAL6 (UART6) | RC girişi | RP2 alıcı (CRSF: RX6 ve TX6 ikisi de bağlanır) |
+  | SERIAL2, SERIAL5 | DisplayPort / boş | yedek |
+  | SERIAL7 (UART7) | ESC telemetrisi (yalnız RX) | kullanılmıyor |
+  | **SERIAL8 (UART8)** | **MAVLink2, kartın üstündeki Bluetooth** | **kapatılacak** |
+
+  **Kartta yerleşik Bluetooth var ve eşleştirme kodu olmadan bağlanılabiliyor** (ArduPilot belgesi).
+  Açık kalırsa yakındaki herkes helikoptere MAVLink komutu gönderebilir: şifreleme şartına ve
+  güvenlik kurallarına aykırı. Yarışmada ve uçuşta `SERIAL8_PROTOCOL` kapatılır (-1); kapandığı
+  doğrulanır.
+- **Batarya: 2S** (2 × Molicel P30B seri, Li-ion; tam dolu 8,4 V). Kart gerilim ve akımı kendisi
+  ölçüyor. Başlangıç failsafe eşikleri (öneri, uçuşla ayarlanacak): düşük **6,6 V** (hücre başına
+  3,3 V) → iniş başlat; kritik **6,2 V** (3,1 V) → hemen in. Kapasite 3000 mAh; düşük eşik ayrıca
+  harcanan mAh ile de tanımlanabilir. Uçuş süresi ölçülmedi.
+- ES3054HV servolar yüksek gerilimli (HV); 2S'ten mi yoksa BEC'ten mi besleneceği servo belgesine
+  göre karar verilir.
+
+## 8b. Kullanıcı kararları (30.11.2026)
+
+- **Yer istasyonu (telemetri) kaybı: LAND.** Kumanda çalışıyorsa pilot devralabilir.
+- **Serbest Görev içeriği: ikisi birden.** (1) Alan tarayıp insan bulma (arama-kurtarma), (2) belirli
+  nesne türünü (araç, drone vb.) alanda arayıp konumunu raporlama. Aynı tarama altyapısı, farklı
+  sınıf süzgeci. Tespit tek başına manevra başlatmaz (kural 7).
+
 ## 9. Açık konular
 
 Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.
@@ -240,9 +300,9 @@ Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.
 - Bölüm 3a'daki 5 sorunun TÜBİTAK cevabı (yarım gaz, gaz kesme, telemetri şifreleme, ELRS, WiFi).
 - WiFi-Link'in tam modeli (kullanıcıdan; şifreleme desteğine bakılacak).
   Telemetri cevabı mimariyi değiştirebilir (görev mantığı helikoptere taşınır).
-- Yer istasyonu kaybında failsafe eylemi (öneri LAND).
 - Entegre güç anahtarının seçimi (helikopter akımı, 2 sn kesme).
-- Görev tanımı: kategori Serbest Görev olduğu için görevi ekip belirler (Aşama 5-6'nın biçimi).
+- Kamera montaj açısı: "en iyi açı bulunmalı" (kullanıcı). Görüş açısı, irtifa ve hedef boyutuna göre
+  hesaplanacak, sonra uçuşla denenecek; Caddx Ant'ın görüş açısı üretici belgesinden alınacak.
 - Helikopterin kütlesi, rotor çapı, uçuş süresi, batarya; SITL'de varsayılan heli modeli kullanılır.
 - Kameranın görüş açısı ve montaj açısı; yakalama kartının modeli.
 - WiFi-Link menzili ve gecikmesi; yer istasyonu kaybında hangi failsafe seçileceği.

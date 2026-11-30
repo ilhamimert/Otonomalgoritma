@@ -1,0 +1,32 @@
+[project]
+name = "suyla-autonomy"
+version = "0.1.0"
+description = "SUYLA otonom uçuş görev yazılımı (ArduPilot üstünde)"
+requires-python = ">=3.11"
+dependencies = [
+    "pymavlink>=2.4.50",  # ArduPilot'un MAVLink kütüphanesi
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9", "ruff>=0.17", "mypy>=2.4"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["tools", "tests"]
+mypy_path = "tools"
+
+[[tool.mypy.overrides]]
+module = ["pymavlink", "pymavlink.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tools"]
