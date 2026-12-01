@@ -1,9 +1,15 @@
 """Komut satırı girişi: `python -m suyla_autonomy`.
 
-Aşama 3: araca bağlanır, durumunu yazar ve güvenlik ayarlarını denetler. Güvenlik kapısı yalnız
-gözler; bu sürümde **uçuş komutu üreten kod yoktur**.
-`Ctrl+C` ile çıkılır. Çıkış kodları: 0 en az bir kez bağlanıldı, 1 hiç bağlanılamadı,
-2 yapılandırma/argüman hatası.
+Varsayılan: araca bağlanır, durumunu yazar ve güvenlik ayarlarını denetler; **komut göndermez**.
+
+`--gorev <rota>` ile (Aşama 4) görev başlatılır: pilot arm edip rotoru başlattıktan ve güvenlik
+ayarları doğrulandıktan sonra yazılım GUIDED'a geçer, rotayı gezer, eve döner ve LAND ile iner.
+Görev bitince program **çıkmaz** (çıkarsa heartbeat kesilir, yer istasyonu failsafe'i devreye
+girer); `--bitince-cik` ile çıkar. Görev sırasında `Ctrl+C` görevi iptal eder (ayardaki moda
+geçer), ikinci `Ctrl+C` çıkar.
+
+Çıkış kodları: 0 en az bir kez bağlanıldı (görevde: başarıyla bitti), 1 hiç bağlanılamadı,
+2 yapılandırma/argüman hatası, 3 görev başarıyla bitmedi.
 """
 
 from __future__ import annotations
@@ -19,6 +25,8 @@ from pathlib import Path
 
 from suyla_autonomy.config import AppConfig, ConfigError, load_config
 from suyla_autonomy.link import Link, LinkState, MavTransport, TransportFactory
+from suyla_autonomy.mission import Mission, Phase, check_plan, fence_radius_limit
+from suyla_autonomy.routes import Route, RouteError, get_route
 from suyla_autonomy.safety import (
     SafetyGate,
     check_consistency,
@@ -34,15 +42,18 @@ LOOP_SLEEP_S = 0.05
 DEFAULT_CONFIG = Path("config.yaml")
 UNKNOWN = "-"
 PARAM_TIMEOUT_S = 10.0  # ayarlar bu sürede okunamazsa eksikler bildirilir
+EXIT_MISSION_FAILED = 3
 
 Clock = Callable[[], float]
 
 
-def format_status(link: LinkState, snapshot: Snapshot) -> str:
+def format_status(link: LinkState, snapshot: Snapshot, mission: Phase | None = None) -> str:
     """Tek satırlık durum özeti; bilinmeyen ya da eski bilgi `-`."""
     if link is not LinkState.CONNECTED:
         return f"{link.value}"
     parts = [link.value]
+    if mission is not None:
+        parts.append(f"görev: {mission.value}")
     flight = snapshot.flight
     parts.append(
         UNKNOWN if flight is None else f"{flight.mode} {'ARMED' if flight.armed else 'disarmed'}"
@@ -79,68 +90,98 @@ def run(
     clock: Clock = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     expected: Mapping[str, float] | None = None,
+    route: Route | None = None,
+    exit_when_done: bool = False,
 ) -> int:
     """`seconds` kadar (0: durdurulana kadar) bağlantıyı yürütür ve durumu yazar.
 
     `expected` verilirse her bağlantıda araçtaki güvenlik ayarları bununla karşılaştırılır.
+    `route` verilirse o rotanın görevi, araçtaki ayarlar doğrulandıktan sonra başlar.
     """
     expected = expected or {}
     link = Link(config.connection, config.telemetry, factory, tuple(expected))
     gate = SafetyGate(config.safety, link)
+    mission = None if route is None else Mission(route, config.mission, gate)
     checked_connection = 0  # ayarları denetlenmiş bağlantı numarası
+    params_ok = not expected  # bu bağlantıda güvenlik ayarları doğrulandı mı
     connected_since = 0.0
     seen_connection = 0
     vehicle = VehicleState(config.telemetry.stale_after_s)
     started = clock()
     next_report = started
     ready = False
+    cancelled = False
     try:
         while not seconds or clock() - started < seconds:
-            now = clock()
-            messages = link.step(now)
-            if link.state is not LinkState.CONNECTED:
-                vehicle.clear()
-            for message in messages:
-                if message.kind == "STATUSTEXT":
-                    logger.info("ArduPilot: %s", message.data["text"])
-                vehicle.update(message, now)
-            snapshot = vehicle.snapshot(now)
-            gate.observe(snapshot, link.state is LinkState.CONNECTED)
-            if link.connections != seen_connection:
-                seen_connection, connected_since = link.connections, now
-            if (
-                expected
-                and link.state is LinkState.CONNECTED
-                and checked_connection != link.connections
-                and (link.params_complete or now - connected_since >= PARAM_TIMEOUT_S)
-            ):
-                checked_connection = link.connections
-                _report_params(expected, vehicle.params)
-            if snapshot.position_ready != ready:
-                ready = snapshot.position_ready
-                logger.info("Konum %s", "hazır" if ready else "artık hazır değil")
-            if now >= next_report:
-                logger.info("%s", format_status(link.state, snapshot))
-                next_report = now + config.display.interval_s
-            sleep(LOOP_SLEEP_S)
+            try:
+                now = clock()
+                messages = link.step(now)
+                if link.state is not LinkState.CONNECTED:
+                    vehicle.clear()
+                for message in messages:
+                    if message.kind == "STATUSTEXT":
+                        logger.info("ArduPilot: %s", message.data["text"])
+                    vehicle.update(message, now)
+                snapshot = vehicle.snapshot(now)
+                gate.observe(snapshot, link.state is LinkState.CONNECTED, now)
+                if link.connections != seen_connection:
+                    seen_connection, connected_since = link.connections, now
+                    params_ok = not expected
+                if (
+                    expected
+                    and link.state is LinkState.CONNECTED
+                    and checked_connection != link.connections
+                    and (link.params_complete or now - connected_since >= PARAM_TIMEOUT_S)
+                ):
+                    checked_connection = link.connections
+                    params_ok = _report_params(expected, vehicle.params)
+                if snapshot.position_ready != ready:
+                    ready = snapshot.position_ready
+                    logger.info("Konum %s", "hazır" if ready else "artık hazır değil")
+                # Başlamadan önce ayarlar doğrulanmalı; başladıktan sonra kilit ve zaman aşımı
+                # denetimleri her turda çalışmalıdır.
+                if mission is not None and (params_ok or mission.phase is not Phase.WAITING):
+                    mission.step(snapshot, now)
+                if now >= next_report:
+                    phase = None if mission is None else mission.phase
+                    logger.info("%s", format_status(link.state, snapshot, phase))
+                    next_report = now + config.display.interval_s
+                if mission is not None and mission.finished and exit_when_done and not cancelled:
+                    break
+                sleep(LOOP_SLEEP_S)
+            except KeyboardInterrupt:
+                if mission is None or mission.finished:
+                    raise
+                cancelled = True  # operatör iptalinden sonra yalnız ikinci Ctrl+C çıkarır
+                mission.cancel(vehicle.snapshot(clock()), clock())
+                logger.info(
+                    "Görev iptal edildi. Çıkmak için Ctrl+C'ye tekrar basın "
+                    "(çıkınca heartbeat kesilir; yer istasyonu failsafe'i inişi başlatır)"
+                )
     except KeyboardInterrupt:
         logger.info("Durduruldu")
     finally:
         link.close()
-    return 0 if link.connections else 1
+    if not link.connections:
+        return 1
+    if mission is not None and not (mission.outcome and mission.outcome.success):
+        return EXIT_MISSION_FAILED
+    return 0
 
 
-def _report_params(expected: Mapping[str, float], actual: Mapping[str, float]) -> None:
+def _report_params(expected: Mapping[str, float], actual: Mapping[str, float]) -> bool:
+    """Araçtaki ayarları denetler; hepsi doğruysa True (simülatörde olmayanlar sayılmaz)."""
     problems = check_params(expected, actual)
     skipped = unverified_params(expected, actual)
     for name in skipped:
         logger.warning("%s simülatörde yok: gerçek kartta ayrıca denetlenmeli", name)
     if not problems:
         logger.info("Güvenlik ayarları doğrulandı (%d ayar)", len(expected) - len(skipped))
-        return
+        return True
     logger.error("Güvenlik ayarları UYUMSUZ (%d): araç uçuşa hazır sayılmaz", len(problems))
     for problem in problems:
         logger.error("  %s", problem)
+    return False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -149,6 +190,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--adres", help="connection.address yerine (yalnız tcp:127.0.0.1:<port>)")
     parser.add_argument(
         "--saniye", type=float, default=0.0, help="bu süreden sonra dur (0: sürekli)"
+    )
+    parser.add_argument(
+        "--gorev",
+        metavar="ROTA",
+        help="görevi başlatır (pilot arm edip rotoru başlatınca); rotalar: routes.py",
+    )
+    parser.add_argument(
+        "--bitince-cik",
+        action="store_true",
+        help="görev bitince çık (varsayılan: çıkma, heartbeat sürsün)",
     )
     return parser
 
@@ -167,13 +218,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             config = replace(config, connection=replace(config.connection, address=args.adres))
         expected = load_expected_params(Path(config.safety.param_file))
         problems = check_consistency(config.safety, config.connection.source_system, expected)
+        route = None
+        if args.gorev is not None:
+            route = get_route(args.gorev)
+            problems += check_plan(
+                route, config.mission, config.safety, fence_radius_limit(expected)
+            )
+        elif args.bitince_cik:
+            raise ConfigError("--bitince-cik yalnız --gorev ile kullanılır")
         if problems:
             raise ConfigError("; ".join(problems))
-    except ConfigError as exc:
+    except (ConfigError, RouteError) as exc:
         logger.error("Yapılandırma hatası: %s", exc)
         return 2
     logging.getLogger().setLevel(config.logging.numeric_level)
-    return run(config, args.saniye, expected=expected)
+    return run(config, args.saniye, expected=expected, route=route, exit_when_done=args.bitince_cik)
 
 
 if __name__ == "__main__":

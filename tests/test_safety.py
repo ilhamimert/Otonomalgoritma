@@ -201,6 +201,68 @@ def test_release_needs_disarmed_and_on_ground() -> None:
     assert gate.locked_reason is None
 
 
+def armed_unknown_landing() -> Snapshot:
+    """Arm edilmiş araca yeni bağlanıldı; "yerde/havada" bilgisi henüz gelmedi."""
+    return snap("LOITER", armed=True, landed=None)
+
+
+def test_connecting_to_an_armed_vehicle_waits_for_the_landed_state_before_locking() -> None:
+    gate = SafetyGate(SafetyConfig(), FakeLink())
+    gate.observe(armed_unknown_landing(), True, now=10.0)
+    gate.observe(armed_unknown_landing(), True, now=11.0)
+    assert gate.locked_reason is None
+
+    gate.observe(snap("LOITER", armed=True, landed="yerde"), True, now=11.5)
+    assert gate.locked_reason is None
+    gate.observe(armed_unknown_landing(), True, now=20.0)  # sonradan bilgi eskirse de kilit yok
+    assert gate.locked_reason is None
+
+
+def test_connecting_to_an_armed_vehicle_that_is_in_the_air_locks() -> None:
+    gate = SafetyGate(SafetyConfig(), FakeLink())
+    gate.observe(armed_unknown_landing(), True, now=10.0)
+    gate.observe(snap("LOITER", armed=True, landed="havada"), True, now=10.5)
+    assert gate.locked_reason is not None and "arm edilmiş" in gate.locked_reason
+
+
+def test_landed_state_that_never_arrives_locks_after_the_grace_period() -> None:
+    gate = SafetyGate(SafetyConfig(), FakeLink())
+    gate.observe(armed_unknown_landing(), True, now=10.0)
+    gate.observe(armed_unknown_landing(), True, now=12.9)
+    assert gate.locked_reason is None
+    gate.observe(armed_unknown_landing(), True, now=13.1)
+    assert gate.locked_reason is not None
+
+
+def test_grace_period_restarts_after_the_link_is_re_established() -> None:
+    gate = SafetyGate(SafetyConfig(), FakeLink())
+    gate.observe(armed_unknown_landing(), True, now=10.0)
+    gate.observe(snap(), False, now=11.0)  # bağlantı koptu
+    gate.observe(armed_unknown_landing(), True, now=20.0)  # yeniden bağlandı
+    gate.observe(armed_unknown_landing(), True, now=21.0)
+    assert gate.locked_reason is None, "bekleme yeni bağlantıda sıfırlanmadı"
+
+
+def test_without_a_clock_an_unknown_landed_state_locks_at_once() -> None:
+    gate = SafetyGate(SafetyConfig(), FakeLink())
+    gate.observe(armed_unknown_landing(), True)
+    assert gate.locked_reason is not None
+
+
+def test_commands_are_refused_while_waiting_for_the_landed_state() -> None:
+    link = FakeLink()
+    gate = SafetyGate(SafetyConfig(), link)
+    gate.observe(armed_unknown_landing(), True, now=10.0)
+
+    decision = gate.request(GUIDED, armed_unknown_landing())
+    assert not decision.allowed and "doğrulanmadı" in decision.reason
+    assert link.sent == []
+
+    gate.observe(snap("LOITER", armed=True, landed="yerde"), True, now=10.5)
+    assert gate.request(GUIDED, snap("LOITER", armed=True, landed="yerde")).allowed
+    assert link.sent == [GUIDED]
+
+
 @pytest.mark.parametrize(
     ("command", "state", "reason"),
     [

@@ -325,6 +325,22 @@ class VirtualTransmitter:
             self.hold(ARM_PAUSE_S)
         raise FlightError(f"arm: {timeout_s:.0f} sn içinde olmadı (ön kontroller geçmedi)")
 
+    def prepare(self, runup_s: float) -> None:
+        """Pilotun işi: konum hazır olunca LOITER'da stick ile arm eder, rotoru tam devire çıkarır.
+
+        Tırmanmaz; gaz stick'i altta kalır. Sonrasını (kalkış) görev yazılımı yapabilir.
+        """
+        self.set_sticks(PWM_LOW, interlock=False)
+        logger.info("GPS ve konum tahmini bekleniyor")
+        self.require("konum hazır", READY_TIMEOUT_S, lambda s: s.position_ready)
+        self.change_mode(LOITER)
+        self.arm(90)
+        logger.info("Arm edildi; rotor başlatılıyor (%.0f sn)", runup_s)
+        self.set_sticks(PWM_LOW, interlock=True)
+        self.hold(runup_s + RUNUP_MARGIN_S)
+        if not self.state.armed:
+            raise FlightError("rotor hızlanırken disarm oldu")
+
     def take_off(self, plan: Plan, runup_s: float, result: Result) -> None:
         """Hazırlığı bekler, stick ile arm eder, rotoru başlatır ve `plan.altitude_m`'ye çıkar."""
         self.set_sticks(PWM_LOW, interlock=False)
@@ -478,14 +494,46 @@ class MavLink:
         return messages
 
 
-def run(link: Link, plan: Plan, repeats: int, transmitter: VirtualTransmitter | None = None) -> int:
-    tx = transmitter or VirtualTransmitter(link)
+def _setup(link: Link, tx: VirtualTransmitter) -> float:
+    """Simülatörü doğrular, telemetriyi ister; rotor hızlanma süresini (sn) döndürür."""
     tx.verify_simulator()
     channel = tx.find_interlock_channel()
     for message_id, rate_hz in TELEMETRY_RATES_HZ.items():
         link.request_telemetry(message_id, rate_hz)
     runup = tx.read_param("H_RSC_RUNUP_TIME") or 10.0
     logger.info("Simülatör doğrulandı; interlock kanalı %d, rotor hızlanma %.0f sn", channel, runup)
+    return runup
+
+
+def hold_for_software(link: Link, transmitter: VirtualTransmitter | None = None) -> int:
+    """Pilot rolü: arm eder, rotoru çalıştırır, kumandayı sürdürür; Ctrl+C ile iner.
+
+    Görev yazılımı (`python -m suyla_autonomy --gorev ...`) bu sırada kalkışı ve uçuşu yapar.
+    """
+    tx = transmitter or VirtualTransmitter(link)
+    runup = _setup(link, tx)
+    try:
+        tx.prepare(runup)
+        logger.info("Rotor hazır. Görev yazılımını başlatın; çıkmak için Ctrl+C (araç iner)")
+        while True:
+            tx.hold(1.0)
+    except KeyboardInterrupt:
+        logger.info("Durduruldu; iniliyor")
+        code = 0
+    except FlightError as exc:
+        logger.error("Hazırlık başarısız: %s; iniş deneniyor", exc)
+        code = 1
+    try:
+        tx.land()
+    except FlightError as exc:
+        logger.error("İniş başarısız: %s", exc)
+        return 1
+    return code
+
+
+def run(link: Link, plan: Plan, repeats: int, transmitter: VirtualTransmitter | None = None) -> int:
+    tx = transmitter or VirtualTransmitter(link)
+    runup = _setup(link, tx)
     successes = 0
     for number in range(1, repeats + 1):
         logger.info("--- Uçuş %d/%d ---", number, repeats)
@@ -522,6 +570,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bekle", type=float, default=20.0, help="havada bekleme (sn)")
     parser.add_argument("--tekrar", type=int, default=1, help="art arda uçuş sayısı")
     parser.add_argument("--kare", type=float, default=0.0, help="kare kenarı (m); 0: yok")
+    parser.add_argument(
+        "--hazirla",
+        action="store_true",
+        help="yalnız arm et ve rotoru çalıştır, kumandayı sürdür (yazılım uçurur); Ctrl+C iner",
+    )
     return parser
 
 
@@ -541,6 +594,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         link = MavLink(check_address(args.adres))
+        if args.hazirla:
+            return hold_for_software(link)
         return run(link, Plan(args.irtifa, args.bekle, args.kare), args.tekrar)
     except (RefusedError, OSError) as exc:
         logger.error("Bağlantı reddedildi: %s", exc)

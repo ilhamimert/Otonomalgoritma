@@ -10,9 +10,10 @@ SUYLA **sivil** bir mikro helikopterdir (tek rotorlu, ArduPilot Heli). Bu bölü
 kendi başına yürütmesini sağlayan yazılımdır: kalkış, rota, alan tarama, görüntü işlemeden gelen
 tespitlere tepki, eve dönüş, iniş. GPS'li ve GPS'siz uçuş hedeflenir.
 
-**Durum (01.12.2026):** Parçalar elde değil. Aşama 1-3 simülatörde tamamlandı (salt okunur görev
-yazılımı, komut beyaz listesi, güvenlik ayarları ve failsafe testleri); komut üreten görev kodu
-henüz yok (Aşama 4). Bütün geliştirme simülasyonda (ArduPilot SITL) yapılır.
+**Durum (01.12.2026):** Parçalar elde değil. Aşama 1-4 simülatörde tamamlandı (salt okunur görev
+yazılımı, komut beyaz listesi, güvenlik ayarları ve failsafe testleri, GUIDED'da kalkış-rota-eve
+dönüş-iniş: 5 rota, 10 koşunun 10'u müdahalesiz). Sırada Aşama 5 (görev planlayıcı). Bütün
+geliştirme simülasyonda (ArduPilot SITL) yapılır.
 Simülasyonda geçen hiçbir şey gerçek uçuşta çalışıyor sayılmaz.
 
 ## 2. Mimari
@@ -188,8 +189,9 @@ parçası alınmaz.
 
 ## 4. Proje yapısı
 
-Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). `src/` içinde Aşama 2 dosyaları var
-(`__main__`, `config`, `link`, `vehicle`); diğer modüller sonraki aşamalarda.
+Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). `src/` içinde Aşama 2-4 dosyaları var
+(`__main__`, `config`, `link`, `vehicle`, `safety`, `commands`, `mission`, `routes`);
+`planner` ve `vision_link` sonraki aşamalarda.
 
 ```text
 otonom-ucus/
@@ -201,18 +203,21 @@ otonom-ucus/
 │   ├── vehicle.py          # araç durumu: konum, irtifa, mod, batarya, EKF, tazelik
 │   ├── safety.py           # beyaz liste, ön kontroller, pilot üstünlüğü, tazelik
 │   ├── commands.py         # izinli komutlar (yalnızca safety üzerinden)
-│   ├── mission.py          # görev durum makinesi
-│   ├── planner.py          # rota ve tarama deseni
+│   ├── mission.py          # görev durum makinesi (Aşama 4)
+│   ├── routes.py           # hazır test rotaları (Aşama 4)
+│   ├── planner.py          # rota ve tarama deseni (Aşama 5)
 │   └── vision_link.py      # görüntü işleme UDP mesajlarını okur (şema v1)
 ├── tools/sanal_kumanda.py  # yalnız simülatör: pilot taklidi (kural 1 istisnası)
 ├── sitl/                   # indir.ps1, baslat.ps1, SHA256SUMS.txt; ardupilot-bin/ Git dışı
 └── tests/
 ```
 
-Görev durum makinesi:
-`BEKLE → ÖN_KONTROL → KALKIŞ → GÖREV → (TESPİT_BEKLE: operatör kararı) → DÖNÜŞ → İNİŞ → BİTTİ`.
+Görev durum makinesi (Aşama 4'te yazılan hali `mission.py`; TESPİT_BEKLE Aşama 6'da eklenecek):
+`BEKLE → GUIDED → KALKIŞ → (GİDİŞ → BEKLEME)* → EVE DÖNÜŞ → İNİŞ → BİTTİ`.
 Her durumdan `İPTAL`'e geçilebilir: hedef gönderimi durur, ayardaki moda (LOITER ya da RTL) geçilir.
-Pilot mod değiştirirse durum makinesi `PİLOTTA` durumuna geçer ve kendiliğinden geri dönmez.
+Pilot ya da ArduPilot modu değiştirirse durum makinesi `PİLOTTA` durumuna geçer, hiçbir şey
+göndermez ve kendiliğinden geri dönmez. Adım zamanında bitmezse ya da kapı komutu 10 sn
+reddederse LAND istenir (`İPTAL: İNİŞ`); GUIDED'a hiç geçilemezse inmeye çalışılmaz.
 
 ## 5. Teknoloji
 
@@ -249,7 +254,7 @@ Her aşama ayrı yapılır. Bitince dur, sonucu göster ve onay bekle.
 | 1 | SITL kurulumu (heli) ve Mission Planner bağlantısı | Simüle heli Mission Planner'dan elle kalkıp, LOITER'da durup iniyor |
 | 2 | Salt okunur bağlantı: telemetri, heartbeat, tazelik, yeniden bağlanma | Konum, irtifa, mod, batarya, EKF okunuyor; bağlantı kesilince algılanıyor. Hiç komut gönderilmiyor |
 | 3 | Güvenlik katmanı: beyaz liste, ön kontroller, pilot üstünlüğü; ArduPilot failsafe, geofence, stick ile arm ve gaz kesme parametreleri (bölüm 3a) | Yasak komutlar testlerde reddediliyor; SITL'de kumanda kaybı **5 sn içinde LAND**'e geçiriyor (süre ölçülüyor); yer istasyonu kaybı, batarya, geofence, interlock ile gaz kesme ve görev yazılımının öldürülmesi doğru tepkiyi veriyor |
-| 4 | Temel otonom uçuş: GUIDED'da kalkış, noktaya git, bekle, RTL, iniş | SITL'de 10 koşunun 10'u **müdahalesiz** başarılı; pilot mod değiştirince yazılım komut göndermeyi bırakıyor |
+| 4 | Temel otonom uçuş: GUIDED'da kalkış, noktaya git, bekle, RTL, iniş | SITL'de 10 koşunun 10'u **müdahalesiz** başarılı; pilot mod değiştirince yazılım komut göndermeyi bırakıyor (**01.12.2026'da sağlandı**, simülatörde) |
 | 5 | Görev planlayıcı: nokta rotası, alan tarama (biçerdöver deseni), görev dosyası | Verilen çokgen alan, ayarlanan örtüşmeyle eksiksiz taranıyor; sınırın dışına çıkılmıyor |
 | 6 | Görüntü işlemeyle birleşme: tespiti işaretle, operatöre sor, onayla konum tut ya da devam et | Kayıtlı ve sahte tespitlerle SITL'de doğru tepki; bayat, `ok` olmayan ve başka oturumdan gelen mesaj yok sayılıyor |
 | 7 | GPS'siz uçuş: optik akış ve lidar ile konum tutma (EKF kaynak ayarı) | SITL'de GPS kapatılınca konum tutuyor ve güvenle iniyor; sapma ölçülüp raporlanıyor |
@@ -364,6 +369,13 @@ versin" isteği için geçerli kalır; gevşetmek ayrı ve açık kullanıcı on
 ## 9. Açık konular
 
 Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.
+
+- **Rotor devri bilinmiyor (Aşama 4'ten):** görev yazılımı rotorun tam devirde olup olmadığını
+  okumaz; görev, operatörün yazılımı başlatma zamanlamasına güvenir (pilot rotoru çalıştırır, devir
+  oturunca `--gorev` başlatılır; ayrıca 3 sn kesintisiz hazırlık süresi). Gerçek kartta rotor
+  devri/RSC durumu okunabiliyorsa ön kontrole eklenmeli.
+- **Görev yazılımı çıkarsa** heartbeat kesilir ve 5 sn sonra yer istasyonu failsafe'i LAND yapar
+  (S4/S5'te sınandı). Bu yüzden görev bitince ya da pilot devralınca program çıkmaz.
 
 - **Şifreli kumanda bağlantısı** (bölüm 3a): ELRS uygun mu, değilse hangi sistem. Parça alımından
   önce çözülmeli.

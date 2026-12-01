@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 ON_GROUND = "yerde"
 IN_AIR = "havada"
+LANDED_GRACE_S = 3.0  # arm edilmiş araca bağlanınca "yerde/havada" bilgisi için bekleme
 PARAM_TOLERANCE = 1e-3
 MAX_PARAM_NAME = 16
 PREFLIGHT_MODES = (FlightMode.LOITER.name, FlightMode.GUIDED.name)
@@ -65,20 +66,32 @@ class SafetyGate:
         self._last_mode: str | None = None
         self._connected = False
         self._seen_flight = False
+        self._first_flight_at: float | None = None
 
     # --- gözlem ------------------------------------------------------------------------
 
-    def observe(self, snapshot: Snapshot, connected: bool) -> None:
-        """Her turda çağrılır: mod ve bağlantı değişimlerinden kilidi yönetir."""
+    def observe(self, snapshot: Snapshot, connected: bool, now: float | None = None) -> None:
+        """Her turda çağrılır: mod ve bağlantı değişimlerinden kilidi yönetir.
+
+        Arm edilmiş araca bağlanılınca "yerde mi havada mı" bilgisi telemetriyle birkaç saniye
+        sonra gelir; `now` verilirse bu bilgi `LANDED_GRACE_S` kadar beklenir (o sürede komut
+        gönderilemez). Süre dolarsa ya da araç yerde değilse kapı kilitlenir.
+        """
         if self._connected and not connected:
             if self._requested is not None:
                 self._lock("bağlantı koptu")
             self._seen_flight = False
+            self._first_flight_at = None
         self._connected = connected
         flight = snapshot.flight
         if not connected or flight is None:
             return
         if not self._seen_flight:
+            if flight.armed and snapshot.landed is None and now is not None:
+                if self._first_flight_at is None:
+                    self._first_flight_at = now
+                if now - self._first_flight_at < LANDED_GRACE_S:
+                    return
             self._seen_flight = True
             if flight.armed and snapshot.landed != ON_GROUND:
                 self._lock("araç arm edilmiş ve yerde olduğu bilinmiyorken bağlanıldı")
@@ -143,6 +156,8 @@ class SafetyGate:
             return "telemetri eksik ya da eski"
         if self.locked_reason is not None:
             return f"kapı kilitli ({self.locked_reason})"
+        if not self._seen_flight:
+            return "aracın yerde mi havada mı olduğu henüz doğrulanmadı"
         if not isinstance(command, SetMode | Takeoff | ChangeSpeed | PositionTarget):
             return "beyaz listede olmayan komut"
         if not flight.armed:

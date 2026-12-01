@@ -134,8 +134,9 @@ ayrıntılı bulgular: [docs/asama-3-plani.md](docs/asama-3-plani.md).
   yazma yoktur.
 - [safety.py](src/suyla_autonomy/safety.py): komutların tek çıkış kapısı. Bilgi eskiyse, araç arm
   edilmemişse ya da sınırlar aşılıyorsa reddeder; pilot (ya da ArduPilot'un failsafe'i) modu
-  değiştirirse **kilitlenir** ve yalnız araç yerde ve disarm iken açılır. Bu sürümde komut üreten
-  kod yoktur: kapı yalnız gözler.
+  değiştirirse **kilitlenir** ve yalnız araç yerde ve disarm iken açılır. Arm edilmiş araca
+  bağlanınca "yerde/havada" bilgisini 3 sn bekler (o sürede komut göndermez); bilgi gelmezse ya da
+  araç havadaysa kilitlenir. Komutu yalnız Aşama 4'teki görev (`--gorev`) üretir.
 - Görev yazılımı artık sistem kimliği **245** ile bağlanır (255 yer istasyonlarınındır).
 - Sanal kumanda simülatörün kumanda alıcısı girişinden (UDP) sürer; güvenlik ayarlarıyla birlikte
   çalışır. `baslat.ps1 -Guvenliksiz` yalnız karşılaştırma içindir.
@@ -154,6 +155,55 @@ Dosyalar: `test_kumanda_kaybi.py`, `test_yer_istasyonu_kaybi.py`, `test_batarya.
 `test_ucus_siniri.py`, `test_gaz_kesme.py`.
 
 Ölçümler `logs\sitl-sonuclari.jsonl` dosyasına yazılır.
+
+## Aşama 4: Temel otonom uçuş (tamamlandı, yalnız simülatörde)
+
+Yazılım GUIDED'a geçer, kalkar, rotadaki noktaları gezer, kalkış noktasına döner ve LAND ile
+iner. **Arm etmek ve rotoru çalıştırmak yalnız pilotun işidir**; yazılım bunları yapmaz.
+
+```powershell
+# 1. terminal: simülatör
+.\sitl\baslat.ps1 -Yeni
+# 2. terminal: sanal kumanda pilot olur: arm eder, rotoru çalıştırır, kumandayı sürdürür
+.\.venv\Scripts\python.exe tools\sanal_kumanda.py --hazirla
+# 3. terminal: "Rotor hazır" yazınca görevi başlatın (5762: ilk bağlantı 5760 pilotundur)
+.\.venv\Scripts\python.exe -m suyla_autonomy --adres tcp:127.0.0.1:5762 --gorev kare
+```
+
+`--hazirla` yalnız arm eder ve rotoru çalıştırır, tırmanmaz; `Ctrl+C` ile araç iner. Mission
+Planner ile izlemek için bağlantı 5763'tür (5760 pilot, 5762 görev yazılımı).
+
+- **Rotalar** ([routes.py](src/suyla_autonomy/routes.py)): `tek-nokta` (30 m kuzey, 10 m), `dogu`
+  (40 m doğu, 15 m), `kare` (25 m kenarlı, 3 köşe, 10 m), `ucgen` (2 köşe, 12 m), `merdiven`
+  (irtifası 8-14-20-12 m). Her rota kalkış noktasına dönüşle biter.
+- **Görev ne zaman başlar:** pilot arm etmiş, araç yerde, konum hazır, batarya yeterli, güvenlik
+  ayarları araçta doğrulanmış ve bunlar **3 sn kesintisiz** sürmüş olmalı. Başlamazsa nedeni
+  günlüğe yazılır ("Görev başlamıyor: ...").
+- **Rotor devri okunmaz:** yazılımı rotor tam devire çıkınca başlatmak operatörün işidir.
+- **Görev bitince program çıkmaz:** çıkarsa heartbeat kesilir ve 5 sn sonra yer istasyonu
+  failsafe'i LAND yapar. Çıkmak için `Ctrl+C`; görev sürerken ilk `Ctrl+C` görevi iptal eder
+  (LOITER'a geçer), ikincisi çıkar. `--bitince-cik` görev bitince çıkar (otomatik testler için).
+- **Çıkış kodları:** 0 başarılı, 1 hiç bağlanılamadı, 2 ayar/rota hatası, 3 görev başarısız.
+- **Başlamadan plan denetimi:** rota irtifaları güvenlik tavanının altında, noktalar geofence
+  yarıçapından en az 5 m içeride olmalı; yoksa program başlamaz.
+- Süreler, toleranslar ve iptal modu [config.yaml](config.yaml) içindeki `mission:` bölümündedir.
+
+**Güvenlik davranışları** (hepsi simülatörde sınandı):
+
+| Durum | Sonuç |
+| --- | --- |
+| Pilot uçuşta modu değiştirir | yazılım durur, komut göndermez, modu geri almaz; uçak LOITER'da kaldı (kayma 1,1 m) |
+| Görev sırasında kumanda kaybı | LAND 1,0 sn'de başladı; yazılım karışmadı; RTL yok |
+| Adım zamanında bitmez / kapı komutu 10 sn reddeder | LAND istenir |
+| GUIDED'a geçilemez | görev başarısız bitirir, inmeye çalışmaz |
+
+**10 koşu** (5 rota × 2, her biri temiz simülatör, `logs\sitl-sonuclari.jsonl`): 10/10 müdahalesiz
+başarılı; süreler 72-99 sn, varış hatası yaklaşık 0,5-1 m, irtifa hatası 0,5 m altında, yalnız
+GUIDED, LOITER ve LAND modları görüldü. Aynı rotanın iki koşusu neredeyse aynı çıktı.
+Çalıştırma: `.\.venv\Scripts\python.exe -m pytest -m sitl tests/sitl/test_gorev.py` (yaklaşık 30 dk).
+
+Sınırlar: simülatördeki helikopter bizimki değildir (süre ve hata gerçeğe taşınmaz); gerçek GPS
+hatası ve rüzgâr yok; rotor devri okunmuyor; hiçbir şey gerçek kartla denenmedi.
 
 ## Kamera açısı hesabı
 

@@ -121,6 +121,52 @@ class SafetyConfig:
             raise ConfigError("safety.param_file boş olamaz")
 
 
+CANCEL_MODES = ("LOITER", "RTL")
+
+
+@dataclass(frozen=True)
+class MissionConfig:
+    """Görev durum makinesinin süreleri ve toleransları (Aşama 4)."""
+
+    takeoff_altitude_m: float = 10.0
+    takeoff_tolerance_m: float = 1.0
+    arrival_radius_m: float = 2.0  # hedefe bu yatay uzaklıkta varılmış sayılır
+    altitude_tolerance_m: float = 1.0
+    speed_m_s: float = 3.0
+    hold_s: float = 5.0  # her noktada bekleme
+    command_retry_s: float = (
+        1.0  # onaylanmayan mod komutu ve reddedilen komut bu aralıkla yinelenir
+    )
+    mode_timeout_s: float = 10.0
+    takeoff_timeout_s: float = 40.0
+    leg_timeout_s: float = 90.0  # bir noktaya (ya da eve) varış süresi
+    landing_timeout_s: float = 120.0
+    refusal_timeout_s: float = 10.0  # güvenlik kapısı bu süre boyunca komutu reddederse görev iner
+    cancel_mode: str = "LOITER"  # operatör iptalinde geçilecek mod
+    ready_hold_s: float = 3.0  # başlama koşulları bu süre kesintisiz sağlanınca görev başlar
+
+    def __post_init__(self) -> None:
+        _positive(
+            "mission",
+            ready_hold_s=self.ready_hold_s,
+            takeoff_altitude_m=self.takeoff_altitude_m,
+            takeoff_tolerance_m=self.takeoff_tolerance_m,
+            arrival_radius_m=self.arrival_radius_m,
+            altitude_tolerance_m=self.altitude_tolerance_m,
+            speed_m_s=self.speed_m_s,
+            command_retry_s=self.command_retry_s,
+            mode_timeout_s=self.mode_timeout_s,
+            takeoff_timeout_s=self.takeoff_timeout_s,
+            leg_timeout_s=self.leg_timeout_s,
+            landing_timeout_s=self.landing_timeout_s,
+            refusal_timeout_s=self.refusal_timeout_s,
+        )
+        if not (math.isfinite(self.hold_s) and self.hold_s >= 0):
+            raise ConfigError(f"mission.hold_s sıfır ya da büyük ve sonlu olmalı: {self.hold_s}")
+        if self.cancel_mode not in CANCEL_MODES:
+            raise ConfigError(f"mission.cancel_mode {CANCEL_MODES} değerlerinden biri olmalı")
+
+
 @dataclass(frozen=True)
 class AppConfig:
     connection: ConnectionConfig = field(default_factory=ConnectionConfig)
@@ -128,10 +174,17 @@ class AppConfig:
     display: DisplayConfig = field(default_factory=DisplayConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
+    mission: MissionConfig = field(default_factory=MissionConfig)
 
 
 _Section = TypeVar(
-    "_Section", ConnectionConfig, TelemetryConfig, DisplayConfig, LoggingConfig, SafetyConfig
+    "_Section",
+    ConnectionConfig,
+    TelemetryConfig,
+    DisplayConfig,
+    LoggingConfig,
+    SafetyConfig,
+    MissionConfig,
 )
 
 
@@ -172,6 +225,7 @@ def parse_config(raw: Any) -> AppConfig:
         display=_build(DisplayConfig, raw.get("display"), "display"),
         logging=_build(LoggingConfig, raw.get("logging"), "logging"),
         safety=_build(SafetyConfig, raw.get("safety"), "safety"),
+        mission=_build(MissionConfig, raw.get("mission"), "mission"),
     )
 
 

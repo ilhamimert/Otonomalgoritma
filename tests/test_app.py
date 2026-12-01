@@ -67,7 +67,7 @@ def test_non_local_addresses_are_rejected(address: str) -> None:
         {"telemetry": {"rate_hz": 0.2, "stale_after_s": 2}},
         {"display": {"interval_s": "bir"}},
         {"logging": {"level": "TRACE"}},
-        {"mission": {}},
+        {"gorev": {}},
         [1],
     ],
 )

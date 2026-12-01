@@ -23,5 +23,21 @@ safety:                         # güvenlik kapısı; ArduPilot sınırlarının
   max_speed_m_s: 5.0
   param_file: sitl/suyla-guvenlik.parm   # araçtaki güvenlik ayarları bununla karşılaştırılır
 
+mission:                        # yalnız --gorev ile kullanılır (Aşama 4)
+  takeoff_altitude_m: 10.0
+  takeoff_tolerance_m: 1.0      # bu kadar altına çıkınca kalkış bitmiş sayılır
+  arrival_radius_m: 2.0         # hedefe bu yatay uzaklıkta varılmış sayılır
+  altitude_tolerance_m: 1.0
+  speed_m_s: 3.0                # safety.max_speed_m_s'i aşamaz
+  hold_s: 5.0                   # her noktada bekleme
+  command_retry_s: 1.0          # onaylanmayan mod komutu ve reddedilen komut bu aralıkla yinelenir
+  mode_timeout_s: 10.0
+  takeoff_timeout_s: 40.0
+  leg_timeout_s: 90.0           # bir noktaya (ya da eve) varış süresi
+  landing_timeout_s: 120.0
+  refusal_timeout_s: 10.0       # kapı bu süre komutu reddederse görev iner
+  cancel_mode: LOITER           # operatör iptalinde: LOITER | RTL
+  ready_hold_s: 3.0             # başlama koşulları bu süre kesintisiz sağlanınca görev başlar
+
 logging:
-  level: INFO                   # DEBUG | INFO | WARNING | ERROR
+  level: INFO                  # DEBUG | INFO | WARNING | ERROR

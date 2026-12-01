@@ -107,9 +107,11 @@ def mission(tmp_path: Path) -> Iterator[Callable[..., tuple[subprocess.Popen[byt
     """Gerçek görev yazılımını ayrı süreç olarak başlatır; test sonunda kapatır."""
     started: list[subprocess.Popen[bytes]] = []
 
-    def start(seconds: float = 0.0) -> tuple[subprocess.Popen[bytes], Path]:
+    def start(
+        seconds: float = 0.0, extra: tuple[str, ...] = ()
+    ) -> tuple[subprocess.Popen[bytes], Path]:
         log = tmp_path / f"gorev-{len(started)}.log"
-        command = [sys.executable, "-m", "suyla_autonomy", "--adres", MISSION_ADDRESS]
+        command = [sys.executable, "-m", "suyla_autonomy", "--adres", MISSION_ADDRESS, *extra]
         if seconds:
             command += ["--saniye", str(seconds)]
         with log.open("wb") as handle:

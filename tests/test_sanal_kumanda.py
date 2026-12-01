@@ -389,3 +389,54 @@ def test_real_vehicle_never_gets_a_parameter_write() -> None:
         tx.set_sim_param("SIM_RC_FAIL", 1)
 
     assert not any(kind in ("set_param", "rc") for kind, _ in heli.sent)
+
+
+def test_prepare_arms_and_starts_the_rotor_without_climbing() -> None:
+    heli, tx = make()
+    tx.interlock_channel = 8
+
+    tx.prepare(10.0)
+
+    assert heli.armed and heli.rotor >= 1.0
+    assert heli.altitude == 0.0
+    assert heli.mode == sk.LOITER
+    assert heli.rc[7] == 2000  # interlock açık
+    throttles = [value[2] for kind, value in heli.sent if kind == "rc"]
+    assert max(throttles) == 1000, "prepare gazı kaldırdı"
+
+
+def test_hold_for_software_keeps_the_rotor_running_and_lands_on_ctrl_c() -> None:
+    clock = FakeClock()
+    heli = FakeHeli(clock)
+
+    interrupted = False
+
+    def sleep(seconds: float) -> None:
+        nonlocal interrupted
+        clock.sleep(seconds)
+        if clock.now >= 200.0 and not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+
+    tx = sk.VirtualTransmitter(heli, clock=clock, sleep=sleep)
+
+    assert sk.hold_for_software(heli, tx) == 0
+
+    assert interrupted
+    assert clock.now >= 200.0, "Ctrl+C gelmeden bitti"
+    assert heli.rc[7] == 1000  # iniş sonunda interlock kapalı
+    assert not heli.armed and heli.altitude == 0.0
+    assert ("mode", sk.LAND) in heli.sent, "Ctrl+C'den sonra iniş istenmedi"
+    last_land = max(
+        i for i, (kind, value) in enumerate(heli.sent) if (kind, value) == ("mode", sk.LAND)
+    )
+    interlock_before = [v[7] for k, v in heli.sent[:last_land] if k == "rc"]
+    assert interlock_before and set(interlock_before) == {1000, 2000}
+
+
+def test_hold_for_software_reports_a_failed_preparation() -> None:
+    clock = FakeClock()
+    heli = FakeHeli(clock, disarm_during_runup=True)
+    tx = sk.VirtualTransmitter(heli, clock=clock, sleep=clock.sleep)
+
+    assert sk.hold_for_software(heli, tx) == 1
