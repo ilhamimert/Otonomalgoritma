@@ -102,14 +102,23 @@ Denendi (30.11.2026, simülatör): sanal kumanda uçururken bütün uçuş izlen
 ArduPilot'un "is using GPS" mesajından 0,2 sn sonra geldi; simülatör kapatılıp açılınca kopma
 algılandı ve yeniden bağlanıldı. Gerçek uçuş kartı ve WiFi-Link ile denenmedi.
 
-## Aşama 3: Güvenlik katmanı (sürüyor, adım 1-8 / 9)
+## Aşama 3: Güvenlik katmanı (tamamlandı, yalnız simülatörde)
 
-Simülatörde denendi: **kumanda kaybı** (havada 1,0-1,1 sn içinde iniş, yerde disarm), **görev
-yazılımı kaybı** (öldürülünce ya da kapanınca 4,3-4,4 sn'de iniş) ve **batarya** (düşük ve kritik
-gerilimde ~10 sn sonra iniş, 7,4 V altında arm reddi), **uçuş sınırı** (LOITER'da tavan ve
-yarıçap aşılmadan önce durduruluyor; engellemenin olmadığı modda tavan aşılırsa iniş; yatay aşım
-eylemi ayrıca sınanmadı) ve **gaz kesme** (interlock kapatılınca motor kesiliyor). Şu ana kadar yapılanlar: ayarlar, komut
-izin listesi, güvenlik kapısı ve ayar denetimi. Plan: [docs/asama-3-plani.md](docs/asama-3-plani.md).
+Simülatörde denendi (sonuçlar `logs\sitl-sonuclari.jsonl` dosyasında):
+
+| Durum | Sonuç | Test |
+| --- | --- | --- |
+| Kumanda kaybı (havada) | 1,0-1,1 sn'de LAND; yerde 1,1 sn'de disarm; RTL yok | S1-S3 |
+| Görev yazılımı kaybı | öldürülünce 4,3 sn, kapanınca 4,4 sn'de LAND | S4-S6 |
+| Düşük / kritik batarya | ~10 sn'de LAND (`BATT_LOW_TIMER`); 7,4 V altında arm reddi | S7, S7b, S8 |
+| Uçuş sınırı | LOITER'da tavan (28,1 m) ve yarıçap (78,1 m) aşılmadan durduruluyor; engellemesiz modda tavan aşımı LAND | S9, S9b, S10 |
+| Gaz kesme (interlock) | havada kapatılınca motor kesiliyor | S12 |
+
+Sınanmayanlar: yatay sınırın aşım eylemi, gerçek alıcı/telemetri/batarya davranışı, gerçek
+anahtar ve rotor. Simülatör sonucu gerçek helikopter için kanıt değildir.
+
+Şu ana kadar yapılanlar: ayarlar, komut izin listesi, güvenlik kapısı ve ayar denetimi. Plan ve
+ayrıntılı bulgular: [docs/asama-3-plani.md](docs/asama-3-plani.md).
 
 ```powershell
 .\sitl\baslat.ps1 -Yeni              # 1. terminal: güvenlik ayarları ve 2S batarya varsayılandır
@@ -133,12 +142,16 @@ izin listesi, güvenlik kapısı ve ayar denetimi. Plan: [docs/asama-3-plani.md]
 - Gaz kesme (hakem komutu) kumandadaki **motor interlock** anahtarıdır; ArduPilot helikopterde ayrı
   bir acil durdurma anahtarı bununla birlikte kullanılamaz.
 
-**Kumanda kaybı testleri** (adım 5; her biri temiz simülatör, yaklaşık 10 dakika; açık simülatör
-olmamalı):
+**Simülatör testleri** (her test temiz bir simülatör açar; hepsi yarım saatten uzun sürer; açık
+simülatör olmamalı, 5760 portu boş olmalı):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -m sitl tests/sitl
+.\.venv\Scripts\python.exe -m pytest -m sitl tests/sitl                          # hepsi
+.\.venv\Scripts\python.exe -m pytest -m sitl tests/sitl/test_batarya.py          # yalnız batarya
 ```
+
+Dosyalar: `test_kumanda_kaybi.py`, `test_yer_istasyonu_kaybi.py`, `test_batarya.py`,
+`test_ucus_siniri.py`, `test_gaz_kesme.py`.
 
 Ölçümler `logs\sitl-sonuclari.jsonl` dosyasına yazılır.
 
@@ -168,6 +181,8 @@ Testler simülatör istemez: `tests/test_sanal_kumanda.py` küçük bir sahte he
 ## Bilinen sınırlar
 
 - Simülatördeki helikopter ArduPilot'un varsayılan modelidir, bizim helikopterimiz değildir.
-- Simülatörde kumanda kaybı failsafe'i şu an **RTL** (varsayılan). Yarışma şartı kontrollü iniş
-  (LAND); Aşama 3'te değiştirilecek.
+- Bütün failsafe'ler iniş (LAND) olarak ayarlı (`sitl/suyla-guvenlik.parm`); eve dönüş (RTL)
+  failsafe eylemi değildir. "Yarım gaz" ifadesinin LAND ile karşılanıp karşılanmadığı TÜBİTAK
+  cevabına bağlıdır.
+- Hız, gecikme ve bağlantı iyileştirmeleri yapılmadı; liste `CLAUDE.md` bölüm 8c'de.
 - Başlangıç konumu ArduPilot'un test sahasıdır (Canberra); gerçek uçuş alanı belli olunca değişir.

@@ -25,12 +25,14 @@ LAND'e geçti, en çok 29,7-30,2 m, RTL yok (S9b). **Yatay sınırın aşım eyl
 Plandaki S11 değişmişti; **S12 gaz kesme:** havada interlock kapatılınca motor kesildi
 ("MotorInterlock LOW", "Potential Thrust Loss"); 10 m'den 1 m altına 8,8-9,0 sn'de indi, ~20,5 sn'de
 disarm; mod LOITER'da kaldı. Simülatörde yere 1,6 m/s çarptı: gerçekte havada gaz kesmek
-helikopteri düşürür, bu yalnız kesmenin çalıştığını gösterir. Adım 9 (belgeler) bekliyor.
+helikopteri düşürür, bu yalnız kesmenin çalıştığını gösterir.
+**Adım 9 (01.12):** belgeler güncellendi; **Aşama 3 simülatörde tamamlandı.** Sonraki: Aşama 4.
 Yazarken bulunanlar: `SERIAL8_PROTOCOL` simülatörde yok; ayarlar küçük gruplar halinde istenmeli;
 `baslat.ps1` `.elf` dosyasını açamıyordu (düzeltildi).
 
 30.11.2026, Opus alt ajanı hazırladı. Ayar davranışları ArduPilot `7881f752` kaynağında okundu;
-**simülatörde henüz denenmedi**. Kod yazılmadı.
+**simülatörde henüz denenmedi** (bu not plan yazıldığı günün durumudur; sonradan denendi, yukarıdaki
+ilerleme notlarına bakın).
 
 ## Bulgular (planı belirleyen)
 

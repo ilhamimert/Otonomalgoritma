@@ -10,7 +10,9 @@ SUYLA **sivil** bir mikro helikopterdir (tek rotorlu, ArduPilot Heli). Bu bölü
 kendi başına yürütmesini sağlayan yazılımdır: kalkış, rota, alan tarama, görüntü işlemeden gelen
 tespitlere tepki, eve dönüş, iniş. GPS'li ve GPS'siz uçuş hedeflenir.
 
-**Durum:** Parçalar elde değil, kod yok. Bütün geliştirme simülasyonda (ArduPilot SITL) yapılır.
+**Durum (01.12.2026):** Parçalar elde değil. Aşama 1-3 simülatörde tamamlandı (salt okunur görev
+yazılımı, komut beyaz listesi, güvenlik ayarları ve failsafe testleri); komut üreten görev kodu
+henüz yok (Aşama 4). Bütün geliştirme simülasyonda (ArduPilot SITL) yapılır.
 Simülasyonda geçen hiçbir şey gerçek uçuşta çalışıyor sayılmaz.
 
 ## 2. Mimari
