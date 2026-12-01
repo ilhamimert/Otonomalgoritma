@@ -145,6 +145,9 @@ numaraları kullanıcının okumasıdır; Claude şartnameyi kendisi okumadı. B
    WPA2/WPA3 ile şifrelenmesi yeterli sayılır mı?
 6. Tek ana rotorlu (kuyruk rotorlu) helikopter, fail-safe şartları açısından döner kanat İHA sayılır
    mı? (Tanım "birden fazla rotor" ile başlıyor, örneklerde helikopter geçiyor.)
+7. (01.12 eklendi) "Otonom" görev tanımında kararların uçak üstünde verilmesi şart mı? Görüntü
+   işleme ve görev kararı yerdeki bilgisayarda, komut telemetriyle uçağa gidiyor ("yer destekli
+   otonom"); pilot kumandaya dokunmuyor. Bu otonom sayılır mı?
 
 **Şifreli telemetri gerekirse değişecekler (30.11 değerlendirmesi):** yalnızca telemetri modülü
 (hava modülü, gerekirse USB yer modemi). Uçuş kartı, kumanda, görüntü hattı ve yazılım değişmez
@@ -159,8 +162,11 @@ parçası alınmaz.
 
 | İş | Durum | Not |
 | --- | --- | --- |
-| Kumanda kaybında LAND (RTL değil), en geç 5 sn | SITL'de geçti (30.11: 1,0-1,1 sn); gerçek alıcıda denenmedi | Yeterli sayılacağı TÜBİTAK cevabına bağlı (soru 1, 6) |
-| TX12'de gaz kesme: motor interlock anahtarı | Ayar hazır, simülatörde denenecek | Kabulü belli değil (soru 2) |
+| Kumanda kaybında LAND (RTL değil), en geç 5 sn | SITL'de geçti (30.11: 1,0-1,1 sn); gerçek alıcıda denenmedi |
+| Görev yazılımı kaybında LAND (FS_GCS 5 sn) | SITL'de geçti (01.12: 4,3-4,4 sn); gerçek telemetride denenmedi | Yeterli sayılacağı TÜBİTAK cevabına bağlı (soru 1, 6) |
+| Düşük/kritik bataryada LAND, düşük bataryada arm reddi | SITL'de geçti (01.12: ~10 sn LAND, arm reddedildi); gerçek bataryada denenmedi | Eşikler ve 10 sn gerçek 2S Li-ion ile ayarlanacak |
+| Uçuş sınırı (geofence): tavan 30 m, yarıçap 80 m (SITL) | SITL'de geçti (01.12): LOITER'da sınırdan 2 m önce durdurma; STABILIZE'da tavan aşımı LAND; yatay aşım eylemi sınanmadı | Gerçek sınır yasal sınırın altında seçilecek |
+| TX12'de gaz kesme: motor interlock anahtarı | SITL'de geçti (01.12): havada kapatılınca motor kesildi (9 sn'de yere, ~20 sn'de disarm); gerçek anahtar ve rotor denenmedi | Kabulü belli değil (soru 2) |
 | Stick ile arm/disarm | Var, korunacak | Simülatörde denendi |
 | WiFi-Link'te WPA2/WPA3 ve güçlü parola | Modül destekliyorsa açılacak | Şartı karşıladığı belli değil (soru 3, 5) |
 | Kart üstündeki Bluetooth | Kapatılacak, kapandığı denetlenecek | Bölüm 8a |
@@ -331,14 +337,36 @@ Kararlar ve ayar etkileri (30.11.2026; ArduPilot parametreleri Aşama 8'de doğr
   interlock anahtarıyla (ayrı acil durdurma ArduPilot helikopterde interlock ile birlikte yasak);
   simülatör sınırı 30 m / 80 m.
 
+## 8c. Sonraya bırakılanlar: hız, gecikme ve bağlantı (kullanıcı isteği 01.12.2026)
+
+Kullanıcı hedefi: otonom uçuş çok güvenilir olsun, karar kendi kendine verilsin, iletim ve tepki
+çok hızlı olsun. Uçağa ek bilgisayar eklenmeyecek; çözüm yazılımla aranacak. **Hiçbiri
+yapılmadı; gerçek gecikme ölçülmedi** (yalnız görüntü işleme turu 22,3 ms ölçüldü, o da yer
+bilgisayarında). Aşama 3 bittikten sonra, Aşama 4-6 içinde ve bu sırayla düşünülür:
+
+| İş | Ne işe yarar | Not |
+| --- | --- | --- |
+| Kare zaman damgası + en yeni kareyi işleme (eski kareyi atma) | Kuyrukta gecikme birikmez | Görüntü işleme boru hattında |
+| Gecikme telafisi | Tespit anında uçağın nerede olduğunu hesaba katar | Kamera, hız ve zaman damgası ister |
+| Hedef nokta verip uçuş kartının gitmesine bırakma | Bağlantı kısa kopsa da uçak son hedefe gider | Komut sayısı azalır |
+| MAVLink ayarı: UDP, telemetri hızı, gereksiz mesajları kapatma | Bağlantı gecikmesini azaltır | WiFi-Link'e bağlı; donanımda ölçülür |
+| **Bağlantı kalitesi izleme** (gecikme, kayıp paket, sinyal) | Bağlantı zayıflarken uyarı verir; uçağı yere/eve yaklaştırır ya da operatöre sorar | Eşikler saha testiyle belirlenir; yalnız izinli komutlarla (kural 2) |
+| Uçak üstünde Lua | Refleks mantığı kartın içinde | TÜBİTAK cevabı gelmeden özel fail-safe inişi için kullanılmaz (bölüm 3b) |
+| Gerçek donanımda uçtan uca gecikme ölçümü | Karar zincirinin gerçek süresi | Parçalar gelince: kamera → video → yakalama → işleme → komut → kart |
+
+Fiziksel sınırlar yazılımla çözülmez: analog video ve yakalama kartı gecikmesi, WiFi-Link menzili
+ve gecikmesi, anten yerleşimi. Mesafe gecikmeyi sinyal kalitesi üzerinden etkiler (paket kaybı,
+tekrar gönderme, video karlanması). Kural 7 (tespit tek başına manevra başlatmaz) "kendi kararını
+versin" isteği için geçerli kalır; gevşetmek ayrı ve açık kullanıcı onayı ister.
+
 ## 9. Açık konular
 
 Bunlar Aşama 1-5'i engellemez; çözülmüş gibi yazılmamalıdır.
 
 - **Şifreli kumanda bağlantısı** (bölüm 3a): ELRS uygun mu, değilse hangi sistem. Parça alımından
   önce çözülmeli.
-- Bölüm 3a'daki 6 sorunun TÜBİTAK cevabı (yarım gaz, gaz kesme, telemetri şifreleme, ELRS, WiFi,
-  tek rotorlu helikopterin döner kanat sayılması).
+- Bölüm 3a'daki 7 sorunun TÜBİTAK cevabı (yarım gaz, gaz kesme, telemetri şifreleme, ELRS, WiFi,
+  tek rotorlu helikopterin döner kanat sayılması, yer destekli otonominin otonom sayılması).
 - WiFi-Link'in tam modeli (kullanıcıdan; şifreleme desteğine bakılacak).
   Telemetri cevabı mimariyi değiştirebilir (görev mantığı helikoptere taşınır).
 - Entegre güç anahtarının seçimi (helikopter akımı, 2 sn kesme).

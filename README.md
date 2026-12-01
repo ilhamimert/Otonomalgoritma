@@ -102,10 +102,13 @@ Denendi (30.11.2026, simülatör): sanal kumanda uçururken bütün uçuş izlen
 ArduPilot'un "is using GPS" mesajından 0,2 sn sonra geldi; simülatör kapatılıp açılınca kopma
 algılandı ve yeniden bağlanıldı. Gerçek uçuş kartı ve WiFi-Link ile denenmedi.
 
-## Aşama 3: Güvenlik katmanı (sürüyor, adım 1-5 / 9)
+## Aşama 3: Güvenlik katmanı (sürüyor, adım 1-8 / 9)
 
-Simülatörde **yalnız kumanda kaybı** denendi (havada 1,0-1,1 sn içinde iniş, yerde disarm); yer
-istasyonu kaybı, batarya, uçuş sınırı ve gaz kesme henüz denenmedi. Şu ana kadar yapılanlar: ayarlar, komut
+Simülatörde denendi: **kumanda kaybı** (havada 1,0-1,1 sn içinde iniş, yerde disarm), **görev
+yazılımı kaybı** (öldürülünce ya da kapanınca 4,3-4,4 sn'de iniş) ve **batarya** (düşük ve kritik
+gerilimde ~10 sn sonra iniş, 7,4 V altında arm reddi), **uçuş sınırı** (LOITER'da tavan ve
+yarıçap aşılmadan önce durduruluyor; engellemenin olmadığı modda tavan aşılırsa iniş; yatay aşım
+eylemi ayrıca sınanmadı) ve **gaz kesme** (interlock kapatılınca motor kesiliyor). Şu ana kadar yapılanlar: ayarlar, komut
 izin listesi, güvenlik kapısı ve ayar denetimi. Plan: [docs/asama-3-plani.md](docs/asama-3-plani.md).
 
 ```powershell

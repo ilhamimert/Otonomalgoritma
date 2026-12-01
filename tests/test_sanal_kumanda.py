@@ -185,6 +185,17 @@ def test_real_vehicle_is_refused_and_only_a_parameter_is_asked() -> None:
     assert heli.sent == [("param", "SIM_SPEEDUP")]
 
 
+def test_battery_voltage_is_read_from_sys_status_in_volts() -> None:
+    state = sk.VehicleState()
+    assert state.battery_v is None
+    state.update("SYS_STATUS", {"voltage_battery": 8080})
+    assert state.battery_v == pytest.approx(8.08)
+
+
+def test_battery_status_is_requested_with_the_other_telemetry() -> None:
+    assert 1 in sk.TELEMETRY_RATES_HZ  # SYS_STATUS
+
+
 def test_interlock_channel_is_found_from_parameters() -> None:
     heli, tx = make()
     heli.params = {"SIM_SPEEDUP": 1, "RC6_OPTION": 0, "RC7_OPTION": 32}

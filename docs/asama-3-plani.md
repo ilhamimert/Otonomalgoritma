@@ -4,7 +4,28 @@
 31/31 doğru, ayarsız 16 uyumsuzluk).
 **Adım 4-5 (30.11 gece):** sanal kumanda UDP girişine geçti, güvenlik ayarlarıyla 3/3 uçuş.
 Kumanda kaybı simülatörde: LOITER 5/5 1,0-1,1 sn LAND; GUIDED 1,0 sn LAND; yerde arm edilmiş 1,1
-sn disarm; RTL görülmedi (S1-S3 geçti). Gerçek alıcı davranışı sınanmadı. Adım 6-9 bekliyor.
+sn disarm; RTL görülmedi (S1-S3 geçti). Gerçek alıcı davranışı sınanmadı.
+**Adım 6 (01.12):** görev yazılımı öldürülünce 4,3 sn, normal kapanınca 4,4 sn'de LAND (S4, S5);
+hiç bağlanmazsa 30 sn boyunca mod değişmedi (S6; planlanan 60 sn yerine 30). Sanal kumandanın
+(kimlik 255) heartbeat'i failsafe'i engellemedi. Gerçek telemetri kesintisi sınanmadı.
+**Adım 7 (01.12, simülatörde):** S7 düşük batarya: ölçülen 6,38 V ("Battery 1 is low"), 10,1-10,3 sn
+sonra LAND (`BATT_LOW_TIMER` 10 sn); S8 kritik: 5,58 V ("is critical"), yine ~10,2 sn (kritik de aynı
+zamanlayıcıyı kullanıyor, daha hızlı değil); S7b: 7,0 V ayarında ölçülen 6,68 V < `BATT_ARM_VOLT`
+7,4 olduğu için arm reddedildi ("below minimum arming voltage"). RTL görülmedi. Simülatör gerilimi
+yük altında ayardan düşük ölçülür (ayar 6,8 → ölçülen 6,38); testler ayarı değil ölçülen gerilimi
+esas alır. Gerçek 2S Li-ion'un yük altı çökmesi sınanmadı: 6,6/6,2 V eşikleri gerçek bataryada
+ayarlanmalı, ve 10 sn'lik süre ani çökmelerde yeterli olmayabilir.
+**Adım 8 (01.12, simülatörde):** iki ayrı koruma bulundu. (1) *Engelleme:* LOITER'da pilot tavana ya da
+yarıçapa zorlasa da ArduPilot uçağı sınırdan marjin (2 m) kadar önce durduruyor: tavanda en çok
+28,1 m, yarıçapta 78,1 m; sınır hiç aşılmadı, mod LOITER'da kaldı (S9, S10). Plan "aşılınca LAND"
+diyordu; bu yüzden ilk testler başarısız oldu ve test gerçek davranışa göre yeniden yazıldı.
+(2) *Aşım eylemi:* engellemenin olmadığı STABILIZE modunda tavan aşılınca "Max Alt fence breached",
+LAND'e geçti, en çok 29,7-30,2 m, RTL yok (S9b). **Yatay sınırın aşım eylemi ayrıca sınanmadı**
+(eylem ayarı tavanla ortak, ama STABILIZE'da yatay aşım için irtifanın elle tutulması gerekir).
+Plandaki S11 değişmişti; **S12 gaz kesme:** havada interlock kapatılınca motor kesildi
+("MotorInterlock LOW", "Potential Thrust Loss"); 10 m'den 1 m altına 8,8-9,0 sn'de indi, ~20,5 sn'de
+disarm; mod LOITER'da kaldı. Simülatörde yere 1,6 m/s çarptı: gerçekte havada gaz kesmek
+helikopteri düşürür, bu yalnız kesmenin çalıştığını gösterir. Adım 9 (belgeler) bekliyor.
 Yazarken bulunanlar: `SERIAL8_PROTOCOL` simülatörde yok; ayarlar küçük gruplar halinde istenmeli;
 `baslat.ps1` `.elf` dosyasını açamıyordu (düzeltildi).
 

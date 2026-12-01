@@ -76,8 +76,9 @@ ON_GROUND = 1  # MAV_LANDED_STATE_ON_GROUND
 EARTH_RADIUS_M = 6_371_000.0
 MM_PER_M = 1000.0
 # Telemetri: ArduPilot ancak istenirse gönderir (mesaj numarası -> saniyede kaç kez).
-# GLOBAL_POSITION_INT, EXTENDED_SYS_STATE, GPS_RAW_INT, EKF_STATUS_REPORT
-TELEMETRY_RATES_HZ = {33: 5.0, 245: 2.0, 24: 2.0, 193: 2.0}
+# GLOBAL_POSITION_INT, EXTENDED_SYS_STATE, GPS_RAW_INT, EKF_STATUS_REPORT, SYS_STATUS (batarya)
+TELEMETRY_RATES_HZ = {33: 5.0, 245: 2.0, 24: 2.0, 193: 2.0, 1: 2.0}
+MV_PER_V = 1000.0
 SET_MESSAGE_INTERVAL = 511  # MAV_CMD_SET_MESSAGE_INTERVAL
 US_PER_S = 1_000_000
 DEGE7 = 1e7
@@ -131,6 +132,7 @@ class VehicleState:
     landed_state: int | None = None
     gps_fix: int = 0
     ekf_flags: int = 0
+    battery_v: float | None = None
     texts: list[str] = field(default_factory=list)  # ArduPilot iletileri
     params: dict[str, float] = field(default_factory=dict)
 
@@ -145,6 +147,8 @@ class VehicleState:
             self.gps_fix = int(data["fix_type"])
         elif kind == "EKF_STATUS_REPORT":
             self.ekf_flags = int(data["flags"])
+        elif kind == "SYS_STATUS":
+            self.battery_v = data["voltage_battery"] / MV_PER_V
         elif kind == "EXTENDED_SYS_STATE":
             self.landed_state = int(data["landed_state"])
         elif kind == "PARAM_VALUE":

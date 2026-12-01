@@ -7,8 +7,10 @@ Simülatör 5760 portunda çalışır: test sırasında başka simülatör açı
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -24,6 +26,8 @@ BIN = ROOT / "sitl" / "ardupilot-bin"
 SAFETY_FILE = ROOT / "sitl" / "suyla-guvenlik.parm"
 HOME = "-35.363261,149.165230,584,353"
 ADDRESS = "tcp:127.0.0.1:5760"
+# 5762 ancak 5760'a (pilot) bağlanıldıktan sonra açılır.
+MISSION_ADDRESS = "tcp:127.0.0.1:5762"
 HEARTBEAT_ID, HEARTBEAT_HZ = 0, 5.0  # mod değişimi gecikmesiz görülsün
 CONNECT_TIMEOUT_S = 20.0
 
@@ -96,3 +100,31 @@ def record() -> Callable[[str, dict[str, Any]], None]:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     return write
+
+
+@pytest.fixture
+def mission(tmp_path: Path) -> Iterator[Callable[..., tuple[subprocess.Popen[bytes], Path]]]:
+    """Gerçek görev yazılımını ayrı süreç olarak başlatır; test sonunda kapatır."""
+    started: list[subprocess.Popen[bytes]] = []
+
+    def start(seconds: float = 0.0) -> tuple[subprocess.Popen[bytes], Path]:
+        log = tmp_path / f"gorev-{len(started)}.log"
+        command = [sys.executable, "-m", "suyla_autonomy", "--adres", MISSION_ADDRESS]
+        if seconds:
+            command += ["--saniye", str(seconds)]
+        with log.open("wb") as handle:
+            process = subprocess.Popen(
+                command,
+                cwd=ROOT,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+            )
+        started.append(process)
+        return process, log
+
+    yield start
+    for process in started:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
