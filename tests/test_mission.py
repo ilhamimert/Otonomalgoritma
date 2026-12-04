@@ -23,7 +23,14 @@ from suyla_autonomy.mission import (
     distance_m,
     offset_position,
 )
-from suyla_autonomy.routes import ROUTES, Route, RouteError, Waypoint, get_route
+from suyla_autonomy.routes import (
+    ROUTES,
+    SHAPE_ROUTES,
+    Route,
+    RouteError,
+    Waypoint,
+    get_route,
+)
 from suyla_autonomy.safety import Decision, SafetyGate
 from suyla_autonomy.vehicle import Snapshot
 
@@ -416,3 +423,23 @@ def test_mission_starts_only_after_the_conditions_hold_without_a_break() -> None
 
     bench.run(1.0)
     assert bench.heli.sent
+
+
+# --- gösteri şekli ------------------------------------------------------------------------------
+
+
+def test_shape_route_stays_inside_the_flight_limits() -> None:
+    route = get_route("c-kalp-s")
+
+    assert check_plan(route, MissionConfig(), SafetyConfig(), MAX_RADIUS_M) == []
+    assert {point.altitude_m for point in route.waypoints} == {10.0}
+    assert "c-kalp-s" in SHAPE_ROUTES and "c-kalp-s" not in ROUTES
+
+
+def test_shape_route_is_flown_completely_without_holding() -> None:
+    bench = Bench("c-kalp-s", MissionConfig(hold_s=60.0))  # rota kendi beklemesini (0) kullanır
+    bench.run(900)
+
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+    targets = [c for c in distinct(bench.heli.sent) if isinstance(c, PositionTarget)]
+    assert len(set(targets)) >= len(get_route("c-kalp-s").waypoints) - 2  # kapalı eğri uçları

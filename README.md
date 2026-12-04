@@ -205,6 +205,13 @@ GUIDED, LOITER ve LAND modları görüldü. Aynı rotanın iki koşusu neredeyse
 Sınırlar: simülatördeki helikopter bizimki değildir (süre ve hata gerçeğe taşınmaz); gerçek GPS
 hatası ve rüzgâr yok; rotor devri okunmuyor; hiçbir şey gerçek kartla denenmedi.
 
+### Gösteri şekli: C, kalp, S
+
+`--gorev c-kalp-s` haritada batıdan doğuya C, kalp ve S çizer (10 m irtifa, noktalarda bekleme
+yok). Aşama 4 kabul rotalarından ayrıdır ([routes.py](src/suyla_autonomy/routes.py),
+`SHAPE_ROUTES`). Mission Planner'da iz silinirse `Config → Planner` altındaki iz uzunluğunu
+artırın.
+
 ## Kamera açısı hesabı
 
 [tools/kamera_acisi.py](tools/kamera_acisi.py) lens, irtifa ve eğime göre bir insanın görüntüde kaç

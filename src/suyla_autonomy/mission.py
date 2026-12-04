@@ -270,13 +270,14 @@ class Mission:
             return
         lat, lon = offset_position(self._home, point.north_m, point.east_m)
         if self._fly(PositionTarget(lat, lon, point.altitude_m), snapshot, now):
+            hold_s = self._config.hold_s if self.route.hold_s is None else self.route.hold_s
             logger.info(
                 "Nokta %d/%d'ye varıldı; %.0f sn beklenecek",
                 self._index + 1,
                 len(self.route.waypoints),
-                self._config.hold_s,
+                hold_s,
             )
-            self._hold_until = now + self._config.hold_s
+            self._hold_until = now + hold_s
             self._set_phase(Phase.HOLD, now)
 
     def _hold(self, snapshot: Snapshot, now: float) -> None:
