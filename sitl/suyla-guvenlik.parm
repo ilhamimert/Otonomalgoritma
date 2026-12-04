@@ -42,6 +42,10 @@ FENCE_RADIUS 80
 FENCE_MARGIN 2
 FENCE_OPTIONS 0
 
+# GUIDED, AUTO ve RTL'de yatay hızın ArduPilot'taki varsayılanı (m/sn). ArduPilot'un kendi değeri
+# 10'dur; görev yazılımının hız komutu gelmese ya da sıfırlansa da araç hızlanmasın (04.12, A5).
+WP_SPD 3
+
 # Kumanda anahtarı: 8 = motor interlock. Hakem komutuyla gaz kesme de bu anahtardır (havada
 # kapatmak helikopteri düşürür). Ayrı acil durdurma (31/165) eklenemez: ArduPilot helikopterde
 # interlock ile birlikte kullanılınca arm etmeyi reddeder ("Interlock/E-Stop Conflict").

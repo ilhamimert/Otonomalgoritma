@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 from fakes import HOME, FakeHelicopter
@@ -23,6 +24,7 @@ from suyla_autonomy.mission import (
     distance_m,
     offset_position,
 )
+from suyla_autonomy.planner import plan_scan
 from suyla_autonomy.routes import (
     ROUTES,
     SHAPE_ROUTES,
@@ -32,6 +34,7 @@ from suyla_autonomy.routes import (
     get_route,
 )
 from suyla_autonomy.safety import Decision, SafetyGate
+from suyla_autonomy.scan_file import ScanArea
 from suyla_autonomy.vehicle import Snapshot
 
 DT = 0.2
@@ -86,6 +89,15 @@ def distinct(commands: list[Command]) -> list[Command]:
     return result
 
 
+def legs(commands: list[Command]) -> list[PositionTarget]:
+    """Gidilen hedefler sırayla; yinelenen ve araya hız komutu giren aynı hedef tek sayılır."""
+    return [
+        c
+        for c in distinct([c for c in commands if isinstance(c, PositionTarget)])
+        if isinstance(c, PositionTarget)
+    ]
+
+
 # --- tam uçuş ---------------------------------------------------------------------------------
 
 
@@ -97,8 +109,9 @@ def test_route_is_flown_in_order_and_ends_with_landing() -> None:
     commands = distinct(bench.heli.sent)
     assert commands[0] == SetMode(FlightMode.GUIDED)
     assert commands[1] == Takeoff(10.0)
-    assert commands[2] == ChangeSpeed(3.0)
-    targets = [c for c in commands if isinstance(c, PositionTarget)]
+    assert isinstance(commands[2], PositionTarget)
+    assert commands[3] == ChangeSpeed(3.0)  # hedeften sonra: yoksa araç hızı sıfırlar
+    targets = legs(bench.heli.sent)
     assert len(targets) == 2  # nokta ve eve dönüş
     assert distance_m(HOME.lat, HOME.lon, targets[0].lat, targets[0].lon) == pytest.approx(
         30, abs=0.1
@@ -117,7 +130,7 @@ def test_each_waypoint_is_followed_by_a_hold_and_the_vehicle_returns_home() -> N
     expected = [Phase.WAITING, Phase.GUIDED, Phase.TAKEOFF]
     expected += [Phase.GOTO, Phase.HOLD] * 3 + [Phase.RETURN, Phase.LANDING, Phase.DONE]
     assert bench.phases == expected
-    targets = [c for c in distinct(bench.heli.sent) if isinstance(c, PositionTarget)]
+    targets = legs(bench.heli.sent)
     assert len(targets) == 4  # üç köşe ve eve dönüş
 
 
@@ -443,3 +456,59 @@ def test_shape_route_is_flown_completely_without_holding() -> None:
     assert bench.mission.outcome is not None and bench.mission.outcome.success
     targets = [c for c in distinct(bench.heli.sent) if isinstance(c, PositionTarget)]
     assert len(set(targets)) >= len(get_route("c-kalp-s").waypoints) - 2  # kapalı eğri uçları
+
+
+# --- alan tarama ----------------------------------------------------------------------------------
+
+
+def scan_route(arrival_radius_m: float | None) -> Route:
+    area = ScanArea(((10, -15), (10, 15), (30, 15), (30, -15)), view_width_m=10)
+    return replace(plan_scan(area).to_route("tarama"), arrival_radius_m=arrival_radius_m)
+
+
+def test_scan_route_is_flown_to_the_end_and_lands() -> None:
+    route = scan_route(1.0)
+    bench = Bench(route)
+    bench.run(900)
+
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+    targets = legs(bench.heli.sent)
+    assert len(targets) == len(route.waypoints) + 1  # noktalar ve eve dönüş
+
+
+@pytest.mark.parametrize(("radius", "limit"), [(1.0, 1.0), (None, 2.0)])
+def test_route_radius_decides_when_a_waypoint_is_reached(
+    radius: float | None, limit: float
+) -> None:
+    route = scan_route(radius)
+    bench = Bench(route)
+    first = route.waypoints[0]
+    lat, lon = offset_position(HOME, first.north_m, first.east_m)
+
+    def away() -> float:
+        position = bench.heli.snapshot().position
+        assert position is not None
+        return distance_m(position.lat, position.lon, lat, lon)
+
+    seen = away()
+    for _ in range(2000):
+        seen = away()  # görevin bu turda göreceği konum
+        bench.tick()
+        if bench.mission.phase is Phase.HOLD:
+            break
+
+    assert bench.mission.phase is Phase.HOLD
+    assert limit - 0.7 < seen <= limit  # sahte helikopter bir turda 0,6 m gider
+
+
+def test_speed_is_requested_after_the_target_on_every_leg() -> None:
+    bench = Bench("kare")
+    bench.run(600)
+
+    sent = bench.heli.sent
+    seen: list[PositionTarget] = []
+    for index, command in enumerate(sent):
+        if isinstance(command, PositionTarget) and (not seen or seen[-1] != command):
+            seen.append(command)
+            assert sent[index + 1] == ChangeSpeed(3.0)
+    assert len(seen) == 4  # üç köşe ve eve dönüş

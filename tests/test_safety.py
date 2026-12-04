@@ -366,7 +366,13 @@ def test_differences_and_missing_values_are_listed() -> None:
     assert problems == ["B: 6.2 (beklenen 6.6)", "C: okunamadı (beklenen 3)"]
 
 
-GOOD = {"MAV_GCS_SYSID": 245, "FENCE_ALT_MAX": 30, "FENCE_MARGIN": 2, "BATT_LOW_VOLT": 6.6}
+GOOD = {
+    "MAV_GCS_SYSID": 245,
+    "FENCE_ALT_MAX": 30,
+    "FENCE_MARGIN": 2,
+    "BATT_LOW_VOLT": 6.6,
+    "WP_SPD": 3,
+}
 
 
 def test_consistent_settings_pass() -> None:

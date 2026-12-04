@@ -212,6 +212,40 @@ yok). Aşama 4 kabul rotalarından ayrıdır ([routes.py](src/suyla_autonomy/rou
 `SHAPE_ROUTES`). Mission Planner'da iz silinirse `Config → Planner` altındaki iz uzunluğunu
 artırın.
 
+## Aşama 5: Alan tarama (sürüyor)
+
+Görev dosyası, planlayıcı, uçmadan önizleme ve `--tarama` tamam; Mission Planner çokgen dosyasını
+okuma henüz yok.
+
+Simülatör ölçümü (04.12, örnek alan, 10 m görüş **varsayımı**): alanın %100'ü görüldü, alan dışına
+taşma en çok 0,58 m, tarama bölümü 143 sn. Hız (`tests/sitl/test_hiz.py`): istenen 3 m/sn, sürekli
+3,0, en yüksek 3,9. Önceki sürümde hız komutu ilk hedeften önce gönderildiği için etkisiz kalıyor,
+araç 11 m/sn'ye çıkıyordu; artık hedeften sonra gönderiliyor ve `WP_SPD 3` ayarı da yüklü.
+
+Görev dosyasındaki `sapma_payi_m` (1,5 m): araç yoldan bu kadar sapsa da alan görülsün diye
+planlanır.
+
+```powershell
+.\.venv\Scripts\python.exe -m suyla_autonomy.preview gorevler\ornek-alan.yaml
+```
+
+Uçuş (simülatör ve pilot hazırken, Aşama 4 komutlarındaki 3. terminalde):
+
+```powershell
+.\.venv\Scripts\python.exe -m suyla_autonomy --adres tcp:127.0.0.1:5762 --tarama gorevler\ornek-alan.yaml
+```
+
+Tarama noktalarına varış yarıçapı `mission.scan_arrival_radius_m` (1 m) değeridir.
+
+Resim `logs\ornek-alan-onizleme.svg` dosyasına yazılır (tarayıcıda açılır).
+
+- [gorevler/ornek-alan.yaml](gorevler/ornek-alan.yaml): köşeler kalkışa göre `[kuzey, doğu]`
+  metre; yalnız dışbükey alan.
+- [planner.py](src/suyla_autonomy/planner.py): eşit aralıklı gidiş-geliş şeritleri; kenar şeride
+  eğikse sonda çevre turu.
+- Kapsama, helikopterin yerde çapı `gorus_genisligi_m` olan bir daire gördüğü **varsayımına**
+  dayanır. Süre tahmini simülatör koşularından gelir.
+
 ## Kamera açısı hesabı
 
 [tools/kamera_acisi.py](tools/kamera_acisi.py) lens, irtifa ve eğime göre bir insanın görüntüde kaç

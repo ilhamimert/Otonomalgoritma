@@ -2,7 +2,8 @@
 
 Varsayılan: araca bağlanır, durumunu yazar ve güvenlik ayarlarını denetler; **komut göndermez**.
 
-`--gorev <rota>` ile (Aşama 4) görev başlatılır: pilot arm edip rotoru başlattıktan ve güvenlik
+`--gorev <rota>` ya da `--tarama <dosya>` (Aşama 5, alan tarama) ile görev başlatılır:
+pilot arm edip rotoru başlattıktan ve güvenlik
 ayarları doğrulandıktan sonra yazılım GUIDED'a geçer, rotayı gezer, eve döner ve LAND ile iner.
 Görev bitince program **çıkmaz** (çıkarsa heartbeat kesilir, yer istasyonu failsafe'i devreye
 girer); `--bitince-cik` ile çıkar. Görev sırasında `Ctrl+C` görevi iptal eder (ayardaki moda
@@ -26,6 +27,7 @@ from pathlib import Path
 from suyla_autonomy.config import AppConfig, ConfigError, load_config
 from suyla_autonomy.link import Link, LinkState, MavTransport, TransportFactory
 from suyla_autonomy.mission import Mission, Phase, check_plan, fence_radius_limit
+from suyla_autonomy.planner import plan_scan
 from suyla_autonomy.routes import Route, RouteError, get_route
 from suyla_autonomy.safety import (
     SafetyGate,
@@ -34,6 +36,7 @@ from suyla_autonomy.safety import (
     load_expected_params,
     unverified_params,
 )
+from suyla_autonomy.scan_file import ScanFileError, load_scan
 from suyla_autonomy.vehicle import Snapshot, VehicleState
 
 logger = logging.getLogger("suyla_autonomy")
@@ -191,7 +194,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--saniye", type=float, default=0.0, help="bu süreden sonra dur (0: sürekli)"
     )
-    parser.add_argument(
+    task = parser.add_mutually_exclusive_group()
+    task.add_argument(
+        "--tarama",
+        type=Path,
+        metavar="DOSYA",
+        help="alan tarama görevini başlatır; görev dosyası: gorevler/ornek-alan.yaml",
+    )
+    task.add_argument(
         "--gorev",
         metavar="ROTA",
         help="görevi başlatır (pilot arm edip rotoru başlatınca); rotalar: routes.py",
@@ -221,14 +231,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         route = None
         if args.gorev is not None:
             route = get_route(args.gorev)
+        elif args.tarama is not None:
+            plan = plan_scan(load_scan(args.tarama))
+            radius = config.mission.scan_arrival_radius_m
+            route = replace(plan.to_route(args.tarama.stem), arrival_radius_m=radius)
+        elif args.bitince_cik:
+            raise ConfigError("--bitince-cik yalnız --gorev ya da --tarama ile kullanılır")
+        if route is not None:
             problems += check_plan(
                 route, config.mission, config.safety, fence_radius_limit(expected)
             )
-        elif args.bitince_cik:
-            raise ConfigError("--bitince-cik yalnız --gorev ile kullanılır")
         if problems:
             raise ConfigError("; ".join(problems))
-    except (ConfigError, RouteError) as exc:
+    except (ConfigError, RouteError, ScanFileError) as exc:
         logger.error("Yapılandırma hatası: %s", exc)
         return 2
     logging.getLogger().setLevel(config.logging.numeric_level)

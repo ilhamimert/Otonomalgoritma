@@ -131,13 +131,14 @@ class MissionConfig:
     takeoff_altitude_m: float = 10.0
     takeoff_tolerance_m: float = 1.0
     arrival_radius_m: float = 2.0  # hedefe bu yatay uzaklıkta varılmış sayılır
+    scan_arrival_radius_m: float = 1.0  # tarama noktaları: şerit uçları kesilmesin
     altitude_tolerance_m: float = 1.0
     speed_m_s: float = 3.0
     hold_s: float = 5.0  # her noktada bekleme
     command_retry_s: float = (
         1.0  # onaylanmayan mod komutu ve reddedilen komut bu aralıkla yinelenir
     )
-    mode_timeout_s: float = 10.0
+    mode_timeout_s: float = 30.0  # GUIDED rotor devir alana kadar reddedilir
     takeoff_timeout_s: float = 40.0
     leg_timeout_s: float = 90.0  # bir noktaya (ya da eve) varış süresi
     landing_timeout_s: float = 120.0
@@ -152,6 +153,7 @@ class MissionConfig:
             takeoff_altitude_m=self.takeoff_altitude_m,
             takeoff_tolerance_m=self.takeoff_tolerance_m,
             arrival_radius_m=self.arrival_radius_m,
+            scan_arrival_radius_m=self.scan_arrival_radius_m,
             altitude_tolerance_m=self.altitude_tolerance_m,
             speed_m_s=self.speed_m_s,
             command_retry_s=self.command_retry_s,

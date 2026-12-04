@@ -1,0 +1,11 @@
+# Alan tarama görevi (Aşama 5). Köşeler kalkış noktasına göre [kuzey, doğu] metre, sırayla.
+irtifa_m: 10              # yazılmazsa 10; güvenlik tavanı 25
+gorus_genisligi_m: 10     # kameranın yerde gördüğü genişlik. VARSAYIM: kamerayla ölçülmedi
+ortusme: 0.2              # komşu şeritler en az %20 üst üste biner
+sapma_payi_m: 1.5         # araç bu kadar saparsa da alan görülsün (yazılmazsa 1.5)
+aci_derece:               # şerit yönü (kuzeyden saat yönünde); boşsa en uzun kenara paralel
+koseler:
+  - [10, -30]
+  - [10, 30]
+  - [50, 30]
+  - [50, -30]

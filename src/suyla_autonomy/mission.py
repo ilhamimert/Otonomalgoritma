@@ -154,6 +154,7 @@ class Mission:
         self._started: float | None = None
         self._phase_since: float | None = None
         self._last_sent: float | None = None
+        self._speed_due = False  # bu bacakta hız henüz istenmedi
         self._takeoff_accepted: float | None = None
         self._refused_since: float | None = None
         self._hold_until = 0.0
@@ -249,7 +250,6 @@ class Mission:
         target = self._config.takeoff_altitude_m
         if position.altitude_m >= target - self._config.takeoff_tolerance_m:
             logger.info("Kalkış bitti: %.1f m", position.altitude_m)
-            self._send(ChangeSpeed(self._config.speed_m_s), snapshot, now)
             self._index = 0
             self._set_phase(Phase.GOTO, now)
             return
@@ -269,7 +269,8 @@ class Mission:
         if self._home is None:
             return
         lat, lon = offset_position(self._home, point.north_m, point.east_m)
-        if self._fly(PositionTarget(lat, lon, point.altitude_m), snapshot, now):
+        radius = self.route.arrival_radius_m
+        if self._fly(PositionTarget(lat, lon, point.altitude_m), snapshot, now, radius):
             hold_s = self._config.hold_s if self.route.hold_s is None else self.route.hold_s
             logger.info(
                 "Nokta %d/%d'ye varıldı; %.0f sn beklenecek",
@@ -312,16 +313,27 @@ class Mission:
 
     # --- ortak -----------------------------------------------------------------------------
 
-    def _fly(self, target: PositionTarget, snapshot: Snapshot, now: float) -> bool:
-        """Hedefi gönderir; vardıysa True. Hedef aralıklarla yinelenir."""
+    def _fly(
+        self, target: PositionTarget, snapshot: Snapshot, now: float, radius_m: float | None = None
+    ) -> bool:
+        """Hedefi gönderir; vardıysa True. Hedef aralıklarla yinelenir.
+
+        `radius_m` verilmezse ayardaki varış yarıçapı kullanılır.
+        """
         position = snapshot.position
         if position is None:
             return False
         if self._last_sent is None or now - self._last_sent >= TARGET_RESEND_S:
-            self._send(target, snapshot, now)
+            # Hız, hedef kabul edildikten **sonra** istenir: GUIDED ilk konum hedefinde hızı
+            # ArduPilot'un varsayılanına döndürür; önce gönderilen hız komutu etkisiz kalır.
+            accepted = self._send(target, snapshot, now)
+            if accepted and self._speed_due:
+                speed = ChangeSpeed(self._config.speed_m_s)
+                self._speed_due = not self._send(speed, snapshot, now)
         close = distance_m(position.lat, position.lon, target.lat, target.lon)
         high = abs(position.altitude_m - target.altitude_m)
-        return close <= self._config.arrival_radius_m and high <= self._config.altitude_tolerance_m
+        radius = self._config.arrival_radius_m if radius_m is None else radius_m
+        return close <= radius and high <= self._config.altitude_tolerance_m
 
     def _send(self, command: Command, snapshot: Snapshot, now: float) -> bool:
         """Komutu kapıdan geçirir; reddedilme uzun sürerse görevi bitirir."""
@@ -379,6 +391,7 @@ class Mission:
         if phase is not self.phase:
             logger.info("Görev aşaması: %s", phase.value)
         self.phase = phase
+        self._speed_due = phase in (Phase.GOTO, Phase.RETURN)
         self._phase_since = now
         self._last_sent = None
         self._refused_since = None

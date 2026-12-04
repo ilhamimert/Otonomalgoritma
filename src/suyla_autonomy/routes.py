@@ -28,6 +28,7 @@ class Route:
     description: str
     waypoints: tuple[Waypoint, ...]
     hold_s: float | None = None  # noktada bekleme; None: ayardaki mission.hold_s
+    arrival_radius_m: float | None = None  # rota noktası için; None: mission.arrival_radius_m
 
 
 def _route(name: str, description: str, *points: tuple[float, float, float]) -> Route:

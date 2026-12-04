@@ -106,3 +106,14 @@ def test_only_the_safety_gate_asks_the_link_to_send_commands() -> None:
 
 def test_sources_were_actually_scanned() -> None:
     assert {"link.py", "safety.py", "commands.py"} <= {p.name for p in SOURCES}
+
+
+@pytest.mark.parametrize("value", [None, 0.0, 10.0])
+def test_vehicle_default_speed_must_stay_within_the_software_limit(value: float | None) -> None:
+    params = {k: v for k, v in PARAMS.items() if k != "WP_SPD"}
+    if value is not None:
+        params["WP_SPD"] = value
+
+    problems = check_consistency(CONFIG.safety, CONFIG.connection.source_system, params)
+
+    assert any("WP_SPD" in p for p in problems)

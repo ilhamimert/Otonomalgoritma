@@ -191,3 +191,19 @@ def test_mission_flies_even_if_the_landed_state_arrives_a_second_late() -> None:
 
     assert code == 0, "kapı arm edilmiş araca bağlanınca erken kilitlendi"
     assert heli.armed is False
+
+
+def test_unreadable_or_out_of_fence_scan_is_rejected_before_connecting(tmp_path: Path) -> None:
+    config = str(ROOT / "config.yaml")
+    far = tmp_path / "uzak.yaml"
+    far.write_text(
+        "gorus_genisligi_m: 10\nkoseler: [[60, 0], [60, 40], [100, 40], [100, 0]]\n", "utf-8"
+    )
+
+    assert main(["--config", config, "--tarama", str(tmp_path / "yok.yaml")]) == 2
+    assert main(["--config", config, "--tarama", str(far)]) == 2
+
+
+def test_scan_and_named_route_cannot_be_combined() -> None:
+    with pytest.raises(SystemExit):
+        main(["--gorev", "kare", "--tarama", "a.yaml"])

@@ -258,6 +258,11 @@ def check_consistency(
         )
     if config.min_voltage_v < expected.get("BATT_LOW_VOLT", 0.0):
         problems.append("safety.min_voltage_v, BATT_LOW_VOLT değerinden küçük olamaz")
+    if not 0 < expected.get("WP_SPD", math.inf) <= config.max_speed_m_s:
+        problems.append(
+            f"WP_SPD ({expected.get('WP_SPD')}) yazılmalı ve safety.max_speed_m_s "
+            f"({config.max_speed_m_s:g}) değerini aşmamalı"
+        )
     return problems
 
 
