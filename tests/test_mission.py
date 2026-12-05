@@ -20,6 +20,7 @@ from suyla_autonomy.config import ConfigError, MissionConfig, SafetyConfig, pars
 from suyla_autonomy.mission import (
     Mission,
     Phase,
+    PlanError,
     check_plan,
     distance_m,
     offset_position,
@@ -35,7 +36,7 @@ from suyla_autonomy.routes import (
 )
 from suyla_autonomy.safety import Decision, SafetyGate
 from suyla_autonomy.scan_file import ScanArea
-from suyla_autonomy.vehicle import Snapshot
+from suyla_autonomy.vehicle import Position, Snapshot
 
 DT = 0.2
 MAX_RADIUS_M = 73.0  # FENCE_RADIUS 80 - FENCE_MARGIN 2 - pay
@@ -512,3 +513,37 @@ def test_speed_is_requested_after_the_target_on_every_leg() -> None:
             seen.append(command)
             assert sent[index + 1] == ChangeSpeed(3.0)
     assert len(seen) == 4  # üç köşe ve eve dönüş
+
+
+# --- kalkış noktasından çıkarılan rota ------------------------------------------------------------
+
+
+def test_route_is_prepared_from_the_takeoff_point_before_the_first_command() -> None:
+    seen: list[tuple[float, float, int]] = []
+    bench = Bench(Route("bos", "yer tutucu", ()))
+
+    def prepare(home: Position) -> Route:
+        seen.append((home.lat, home.lon, len(bench.heli.sent)))
+        return scan_route(1.0)
+
+    bench.mission = Mission(bench.mission.route, FAST, bench.gate, prepare)
+    bench.run(900)
+
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+    assert seen == [(HOME.lat, HOME.lon, 0)]  # bir kez ve hiçbir komuttan önce
+    assert len(legs(bench.heli.sent)) == len(scan_route(1.0).waypoints) + 1
+
+
+def test_unsuitable_prepared_route_fails_without_sending_anything() -> None:
+    bench = Bench(Route("bos", "yer tutucu", ()))
+
+    def prepare(home: Position) -> Route:
+        raise PlanError("alan uzakta")
+
+    bench.mission = Mission(bench.mission.route, FAST, bench.gate, prepare)
+    bench.run(60)
+
+    assert bench.mission.outcome is not None
+    assert bench.mission.outcome.phase is Phase.FAILED
+    assert "alan uzakta" in bench.mission.outcome.reason
+    assert bench.heli.sent == []

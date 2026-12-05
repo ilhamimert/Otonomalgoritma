@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
-from suyla_autonomy.scan_file import ScanFileError, load_scan, parse_scan
+from suyla_autonomy.mission import offset_position
+from suyla_autonomy.scan_file import ScanFileError, load_scan, load_source, parse_scan
+from suyla_autonomy.vehicle import Position
 
 SQUARE = [[10, 0], [10, 20], [30, 20], [30, 0]]
 EXAMPLE = Path(__file__).parents[1] / "gorevler" / "ornek-alan.yaml"
@@ -67,3 +69,77 @@ def test_unreadable_or_broken_file_is_reported(tmp_path: Path) -> None:
     broken.write_text("- 1", encoding="utf-8")
     with pytest.raises(ScanFileError, match="kökü"):
         load_scan(broken)
+
+
+# --- haritadan çizilen alan (.poly) ----------------------------------------------------------
+
+HOME = (-35.363261, 149.165230)
+# 04.12.2026'da Mission Planner 1.3.83 ile kaydedilen gerçek dosyanın biçimi (CRLF, kapanan köşe).
+SAVED = (
+    "#saved by Mission Planner 1.3.83\r\n"
+    "-35.3631822423221 149.165668487549\r\n"
+    "-35.3627054005544 149.165593385696\r\n"
+    "-35.3627513349757 149.164893329144\r\n"
+    "-35.3632391131706 149.164955019951\r\n"
+    "-35.3631822423221 149.165668487549\r\n"
+)
+
+
+def write_map_task(folder: Path, polygon: str = SAVED, extra: str = "") -> Path:
+    (folder / "alan.poly").write_bytes(polygon.encode("utf-8"))
+    task = folder / "alan.yaml"
+    task.write_text(f"gorus_genisligi_m: 10\ncokgen: alan.poly\n{extra}", "utf-8")
+    return task
+
+
+def test_saved_polygon_is_converted_relative_to_the_takeoff_point(tmp_path: Path) -> None:
+    source = load_source(write_map_task(tmp_path))
+
+    assert source.polygon is not None and len(source.polygon) == 4  # kapanan köşe atıldı
+    area = source.area(HOME)
+    assert area.corners[0] == pytest.approx((8.76, 39.76), abs=0.05)
+    assert area.corners[2] == pytest.approx((56.67, -30.54), abs=0.05)
+    moved = source.area((HOME[0] + 0.0001, HOME[1]))  # ~11 m kuzeyden kalkış
+    assert moved.corners[0][0] == pytest.approx(area.corners[0][0] - 11.12, abs=0.05)
+
+
+def test_conversion_matches_the_target_the_mission_will_send(tmp_path: Path) -> None:
+    source = load_source(write_map_task(tmp_path))
+    assert source.polygon is not None
+    home = Position(HOME[0], HOME[1], 0.0)
+
+    for corner, (north, east) in zip(source.polygon, source.area(HOME).corners, strict=True):
+        assert offset_position(home, north, east) == pytest.approx(corner, abs=1e-6)
+
+
+def test_map_area_needs_a_takeoff_point(tmp_path: Path) -> None:
+    with pytest.raises(ScanFileError, match="kalkış noktası"):
+        load_scan(write_map_task(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("polygon", "extra", "message"),
+    [
+        ("1 2\n3 4\n", "", "en az 3"),
+        ("1 2\n3\n4 5\n", "", "2. satır bozuk"),
+        ("95 2\n3 4\n4 5\n", "", "geçersiz enlem"),
+        ("a b\n3 4\n4 5\n", "", "bozuk"),
+        (SAVED, "koseler: [[0, 0], [0, 9], [9, 0]]\n", "birlikte"),
+        (SAVED, "sapma_payi_m: 9\n", "çok büyük"),
+        # köşeler çapraz sırada
+        ("0 0\n0.0002 0.0002\n0 0.0002\n0.0002 0\n", "", "dışbükey"),
+    ],
+)
+def test_invalid_map_tasks_are_rejected(
+    tmp_path: Path, polygon: str, extra: str, message: str
+) -> None:
+    with pytest.raises(ScanFileError, match=message):
+        load_source(write_map_task(tmp_path, polygon, extra))
+
+
+def test_missing_polygon_file_is_reported(tmp_path: Path) -> None:
+    task = tmp_path / "alan.yaml"
+    task.write_text("gorus_genisligi_m: 10\ncokgen: yok.poly\n", "utf-8")
+
+    with pytest.raises(ScanFileError, match="çokgen dosyası okunamadı"):
+        load_source(task)

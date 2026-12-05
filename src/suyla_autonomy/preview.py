@@ -1,7 +1,8 @@
 """Uçmadan önizleme: `python -m suyla_autonomy.preview gorevler/ornek-alan.yaml`.
 
 Görev dosyasından rotayı üretir, uçuş sınırlarıyla denetler ve üstten görünüşü SVG resmi olarak
-yazar (tarayıcıda açılır). Araca bağlanmaz.
+yazar (tarayıcıda açılır). Araca bağlanmaz. Haritadan çizilen alanda kalkış noktası
+`--kalkis enlem,boylam` ile verilir (Mission Planner'da "Home Location").
 
 Çıkış kodları: 0 rota uygun, 2 dosya/ayar hatası ya da rota uçuş sınırlarına uymuyor (sınır
 sorununda resim yine yazılır).
@@ -22,7 +23,7 @@ from suyla_autonomy.config import ConfigError, MissionConfig, load_config
 from suyla_autonomy.mission import check_plan, fence_radius_limit
 from suyla_autonomy.planner import ScanPlan, plan_scan
 from suyla_autonomy.safety import load_expected_params
-from suyla_autonomy.scan_file import Point, ScanArea, ScanFileError, load_scan
+from suyla_autonomy.scan_file import LatLon, Point, ScanArea, ScanFileError, load_scan
 
 logger = logging.getLogger("suyla_autonomy.preview")
 
@@ -143,6 +144,14 @@ def render_svg(
     return "\n".join(parts) + "\n"
 
 
+def _latlon(text: str) -> LatLon:
+    try:
+        lat, lon = (float(part) for part in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"biçim enlem,boylam olmalı: {text!r}") from None
+    return lat, lon
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
@@ -152,11 +161,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("gorev", type=Path, help="tarama görev dosyası (YAML)")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="config.yaml yolu")
     parser.add_argument("--cikti", type=Path, help="SVG yolu (varsayılan: logs/<ad>-onizleme.svg)")
+    parser.add_argument(
+        "--kalkis",
+        type=_latlon,
+        metavar="ENLEM,BOYLAM",
+        help="haritadan çizilen alan için kalkış noktası; yazımı: --kalkis=-35.36,149.16",
+    )
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
         expected = load_expected_params(Path(config.safety.param_file))
-        area = load_scan(args.gorev)
+        area = load_scan(args.gorev, args.kalkis)
     except (ConfigError, ScanFileError) as exc:
         logger.error("%s", exc)
         return 2

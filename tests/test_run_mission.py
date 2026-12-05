@@ -8,13 +8,15 @@ from pathlib import Path
 import pytest
 from fakes import Clock, Factory, FakeHelicopter, HelicopterTransport
 
-from suyla_autonomy.__main__ import format_status, main, run
+from suyla_autonomy.__main__ import format_status, main, map_scan, run
 from suyla_autonomy.commands import FlightMode, PositionTarget, SetMode
-from suyla_autonomy.config import AppConfig, MissionConfig
+from suyla_autonomy.config import AppConfig, MissionConfig, load_config
 from suyla_autonomy.link import LinkState
-from suyla_autonomy.mission import Phase, fence_radius_limit
+from suyla_autonomy.mission import Phase, PlanError, fence_radius_limit
 from suyla_autonomy.routes import get_route
-from suyla_autonomy.vehicle import Snapshot
+from suyla_autonomy.safety import load_expected_params
+from suyla_autonomy.scan_file import load_source
+from suyla_autonomy.vehicle import Position, Snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = AppConfig(mission=MissionConfig(hold_s=1.0))
@@ -207,3 +209,16 @@ def test_unreadable_or_out_of_fence_scan_is_rejected_before_connecting(tmp_path:
 def test_scan_and_named_route_cannot_be_combined() -> None:
     with pytest.raises(SystemExit):
         main(["--gorev", "kare", "--tarama", "a.yaml"])
+
+
+def test_map_area_is_planned_at_takeoff_and_rejected_if_too_far() -> None:
+    config = load_config(ROOT / "config.yaml")
+    expected = load_expected_params(Path(config.safety.param_file))
+    source = load_source(ROOT / "gorevler" / "alanim.yaml")
+    prepare = map_scan(source, "alanim", config, expected)
+
+    route = prepare(Position(-35.363261, 149.165230, 0.0))
+
+    assert route.arrival_radius_m == 1.0 and len(route.waypoints) > 4
+    with pytest.raises(PlanError, match="uzakta"):
+        prepare(Position(-35.3650, 149.165230, 0.0))  # ~190 m güneyden kalkış

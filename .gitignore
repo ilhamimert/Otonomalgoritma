@@ -12,6 +12,9 @@ eeprom.bin
 logs/
 *.mp4
 
+# Sanal kamera için indirilen hava fotoğrafları (kaynağı yanındaki KAYNAK.txt'de)
+sim-veri/
+
 # Python
 .venv/
 __pycache__/

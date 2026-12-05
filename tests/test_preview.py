@@ -58,3 +58,13 @@ def test_broken_mission_file_writes_nothing(tmp_path: Path) -> None:
 
     assert run(tmp_path / "yok.yaml", output) == 2
     assert not output.exists()
+
+
+def test_map_area_preview_needs_the_takeoff_point(tmp_path: Path) -> None:
+    task = ROOT / "gorevler" / "alanim.yaml"
+    output = tmp_path / "harita.svg"
+    config = ["--config", str(ROOT / "config.yaml"), "--cikti", str(output)]
+
+    assert main([str(task), *config]) == 2 and not output.exists()
+    assert main([str(task), *config, "--kalkis=-35.363261,149.165230"]) == 0
+    assert "uygun" in output.read_text("utf-8")

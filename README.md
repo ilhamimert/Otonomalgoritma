@@ -214,8 +214,18 @@ artırın.
 
 ## Aşama 5: Alan tarama (sürüyor)
 
-Görev dosyası, planlayıcı, uçmadan önizleme ve `--tarama` tamam; Mission Planner çokgen dosyasını
-okuma henüz yok.
+Görev dosyası, planlayıcı, uçmadan önizleme, `--tarama` ve Mission Planner çokgeni tamam. Haritadan
+çizilen alan 04.12.2026'da simülatörde bir kez uçuruldu (`gorevler\alanim.yaml`, 3473 m²): müdahalesiz
+indi (361 sn, havada 345 sn), alanın %100'ü görüldü (10 m görüş genişliği **varsayımıyla**), taramada
+alan dışına en çok 0,58 m taşıldı, kalkıştan en uzak 70,1 m, hız ortanca 3,0 / en çok 3,8 m/sn.
+Batarya yeterliliği **ölçülmedi:** simülatör gerilimi gerçek boşalmayı göstermiyor; simülatörün akım
+modeli havada 2891 mAh saydı (planlanan hücreler 3000 mAh).
+
+**Alanı haritada çizmek:** Mission Planner > PLAN > sağ tık > Draw Polygon > Add Polygon Point, sonra
+Save Polygon (`gorevlerlanim.poly`). [gorevler/alanim.yaml](gorevler/alanim.yaml) bu dosyayı
+`cokgen:` ile gösterir. Metreye çevirme görev başlarken **gerçek kalkış noktasına** göre yapılır;
+alan sınırları aşıyorsa hiçbir komut gönderilmeden görev biter. Önizlemede kalkış noktası verilir:
+`... preview gorevlerlanim.yaml --kalkis=-35.363261,149.165230`
 
 Simülatör ölçümü (04.12, örnek alan, 10 m görüş **varsayımı**): alanın %100'ü görüldü, alan dışına
 taşma en çok 0,58 m, tarama bölümü 143 sn. Hız (`tests/sitl/test_hiz.py`): istenen 3 m/sn, sürekli
@@ -277,3 +287,41 @@ Testler simülatör istemez: `tests/test_sanal_kumanda.py` küçük bir sahte he
   cevabına bağlıdır.
 - Hız, gecikme ve bağlantı iyileştirmeleri yapılmadı; liste `CLAUDE.md` bölüm 8c'de.
 - Başlangıç konumu ArduPilot'un test sahasıdır (Canberra); gerçek uçuş alanı belli olunca değişir.
+
+## Sanal kamera (yalnız simülasyon)
+
+Uçuş kaydından "kamera ne görürdü" videosu üretir; görüntü işleme bu videoyu olduğu gibi tarar.
+Kurulum: `.\.venv\Scripts\python.exe -m pip install -e ".[dev,kamera]"`. Hava fotoğrafı Git'e
+girmez (`sim-veri\`, kaynağı yanındaki `KAYNAK.txt`'de: OpenAerialMap "Farm Braz", Fernando
+Ferreira, CC BY 4.0, 1,1 cm/piksel).
+
+    .\.venv\Scripts\python.exe tools\sanal_kamera.py sitl\calisma\logs\00000003.BIN `
+        --foto sim-veri\farm-braz\farm-braz.tif --piksel-m 0.011 --foto-kalkis 10800,20300 `
+        --cikti logs\sanal-kamera\bos-arazi.mp4
+
+Videonun yanındaki `.csv` her karede helikopterin konumunu, irtifasını ve yönünü verir.
+**Varsayımlar (ölçülmedi):** kamera tam aşağı bakar, yatış/yunuslamadan etkilenmez, 10 m irtifada
+10 m genişlik görür (640x480); mercek bozulması, analog parazit, titreşim ve bulanıklık yoktur.
+
+İlk tur (04.12.2026, fotoğrafa hiçbir şey eklenmeden, 9793 kare): görüntü işleme 30 FPS'te
+çalıştı ve 40 ayrı takip yayınladı. Gözle incelemede 3'ü doğru (aynı beyaz araba), 2'si belirsiz,
+35'i yanlış alarm (13 "insan", 9 "drone", 9 "kuş", 4 "araba"). Yanlış alarmların güveni 0,85'e
+kadar çıktı. İnsan bulma başarısı bu turda **ölçülmedi** (sahneye insan eklenmedi).
+
+## Gazebo 3 boyutlu sahne (yalnız simülasyon)
+
+Uçuşu mevcut simülatör yapar; Gazebo yalnız kamerayı aynı pozlara taşıyıp görüntü üretir
+(WSL Ubuntu, Gazebo Jetty). Zemin düz hava fotoğrafıdır; yalnız eklenen insan ve araçlar üç
+boyutludur (Gazebo Fuel, CC0; `sim-veri\gazebo-modeller`, Git dışı). Hedefler
+`tools\gazebo_hedefler.yaml` içindedir.
+
+    .\.venv\Scripts\python.exe tools\gazebo_sahne.py kur --foto sim-veri\farm-braz\farm-braz.tif `
+        --piksel-m 0.011 --foto-kalkis 10800,20300
+    .\.venv\Scripts\python.exe tools\gazebo_sahne.py video logs\sanal-kamera\bos-arazi.csv `
+        --cikti logs\gazebo\hedefli.mp4 --yazilim
+    .\.venv\Scripts\python.exe tools\tespit_puanla.py logs\gazebo\hedefli.csv <udp-iletileri.jsonl>
+
+`--yazilim` işlemciyle çizer (9793 kare yaklaşık 11 dakika); ekran kartıyla uzun koşu denenmedi.
+İlk sonuç (04.12.2026, uygulamadaki modeller): insan 8/8 hedef bulundu (görünen karelerin %96'sı),
+araç 3/4 (%31), hedefle eşleşmeyen 58 takip. Sentetik hedeflerdir; gerçek başarı sayılmaz.
+Ayrıntı: görüntü işleme `docs\ince-ayar-yanlis-alarm.md`.

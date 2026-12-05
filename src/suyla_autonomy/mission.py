@@ -75,6 +75,13 @@ class Phase(Enum):
 TERMINAL = frozenset({Phase.DONE, Phase.CANCELLED, Phase.PILOT, Phase.FAILED, Phase.ABORTED})
 
 
+class PlanError(ValueError):
+    """Kalkış noktası bilinince çıkarılan rota uçuşa uygun değil."""
+
+
+Prepare = Callable[[Position], Route]  # kalkış noktasından rota; uygun değilse PlanError
+
+
 @dataclass(frozen=True)
 class Outcome:
     phase: Phase
@@ -143,8 +150,12 @@ def check_plan(
 class Mission:
     """Tek bir rotanın görev durum makinesi."""
 
-    def __init__(self, route: Route, config: MissionConfig, gate: Gate) -> None:
+    def __init__(
+        self, route: Route, config: MissionConfig, gate: Gate, prepare: Prepare | None = None
+    ) -> None:
+        """`prepare` verilirse asıl rota, görev başlarken kalkış noktasından çıkarılır."""
         self.route = route
+        self._prepare = prepare
         self._config = config
         self._gate = gate
         self.phase = Phase.WAITING
@@ -228,6 +239,12 @@ class Mission:
             )
         if now - self._ready_since < self._config.ready_hold_s or snapshot.position is None:
             return
+        if self._prepare is not None:
+            try:
+                self.route = self._prepare(snapshot.position)
+            except PlanError as exc:  # henüz hiçbir komut gönderilmedi
+                self._finish(Phase.FAILED, f"rota uygun değil: {exc}", now)
+                return
         self._home = snapshot.position
         self._started = now
         logger.info("Görev başlıyor: rota '%s' (%s)", self.route.name, self.route.description)

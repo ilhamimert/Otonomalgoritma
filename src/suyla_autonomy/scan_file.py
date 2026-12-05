@@ -1,8 +1,10 @@
 """Tarama görev dosyası (YAML): okunur ve açılışta doğrulanır.
 
-Köşeler kalkış noktasına göre `[kuzey, doğu]` metredir. İlk sürüm yalnız **dışbükey** alanı kabul
-eder: girintili alanda şeritler arası geçiş alanın dışına taşabilir. Uçuş sınırı ve irtifa tavanı
-burada değil, rota üretildikten sonra `mission.check_plan` ile denetlenir.
+Köşeler iki biçimde verilir: `koseler` (kalkış noktasına göre `[kuzey, doğu]` metre) ya da
+`cokgen` (Mission Planner'da çizilip kaydedilen `.poly` dosyası, enlem-boylam). İkincisinde metreye
+çevirme **kalkış noktası bilinince** yapılır: haritada çizilen yer taranır. İlk sürüm yalnız
+**dışbükey** alanı kabul eder: girintili alanda şeritler arası geçiş alanın dışına taşabilir. Uçuş
+sınırı ve irtifa tavanı burada değil, rota üretildikten sonra `mission.check_plan` ile denetlenir.
 """
 
 from __future__ import annotations
@@ -14,6 +16,8 @@ from typing import Any
 
 import yaml
 
+from suyla_autonomy.mission import EARTH_RADIUS_M
+
 DEFAULT_ALTITUDE_M = 10.0
 DEFAULT_OVERLAP = 0.2
 # Aracın yoldan sapmasına karşı pay; simülatörde şeritlerde ~1 m sapma ölçüldü (04.12).
@@ -24,7 +28,10 @@ MIN_EDGE_M = 0.5  # bundan yakın köşeler yinelenmiş sayılır
 MIN_AREA_M2 = 1.0
 TURN_TOLERANCE = 1e-9
 
+MAX_LATITUDE, MAX_LONGITUDE = 90.0, 180.0
+
 Point = tuple[float, float]  # (kuzey_m, doğu_m)
+LatLon = tuple[float, float]  # (enlem, boylam), derece
 
 
 class ScanFileError(ValueError):
@@ -98,6 +105,89 @@ def _number(name: str, value: Any) -> float:
     return float(value)
 
 
+def to_metres(home: LatLon, point: LatLon) -> Point:
+    """`home`a göre (kuzey, doğu) metre; kısa mesafe yaklaşımı (`mission.offset_position` tersi)."""
+    north = math.radians(point[0] - home[0]) * EARTH_RADIUS_M
+    east = math.radians(point[1] - home[1]) * EARTH_RADIUS_M * math.cos(math.radians(home[0]))
+    return north, east
+
+
+def check_latlon(name: str, point: LatLon) -> LatLon:
+    lat, lon = point
+    if not (abs(lat) <= MAX_LATITUDE and abs(lon) <= MAX_LONGITUDE):
+        raise ScanFileError(f"{name}: geçersiz enlem/boylam: {lat}, {lon}")
+    return point
+
+
+def parse_polygon(text: str) -> tuple[LatLon, ...]:
+    """Mission Planner `.poly` metni: her satırda `enlem boylam`, `#` satırları açıklama.
+
+    Mission Planner çokgeni kapatmak için ilk köşeyi sona bir daha yazar; o satır atılır.
+    """
+    corners: list[LatLon] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split()
+        try:
+            if len(parts) != 2:
+                raise ValueError
+            point = (float(parts[0]), float(parts[1]))
+        except ValueError:
+            raise ScanFileError(f"çokgen dosyası {number}. satır bozuk: {line!r}") from None
+        corners.append(check_latlon(f"çokgen dosyası {number}. satır", point))
+    if len(corners) > 1 and corners[0] == corners[-1]:
+        corners.pop()
+    if len(corners) < 3:
+        raise ScanFileError("çokgen dosyasında en az 3 köşe olmalı")
+    return tuple(corners)
+
+
+@dataclass(frozen=True)
+class ScanSource:
+    """Okunmuş görev dosyası. `polygon` varsa metre köşeler ancak kalkış noktasıyla bulunur."""
+
+    raw: dict[str, Any]
+    polygon: tuple[LatLon, ...] | None = None
+
+    def area(self, home: LatLon | None = None) -> ScanArea:
+        if self.polygon is None:
+            return parse_scan(self.raw)
+        if home is None:
+            raise ScanFileError("haritadan çizilen alan için kalkış noktası gerekli")
+        check_latlon("kalkış noktası", home)
+        corners = [list(to_metres(home, corner)) for corner in self.polygon]
+        return parse_scan({**self.raw, "koseler": corners})
+
+
+def load_source(path: Path) -> ScanSource:
+    """UTF-8 YAML görev dosyasını (ve gösterdiği çokgen dosyasını) okur ve doğrular.
+
+    Raises:
+        ScanFileError: Dosya okunamadı, YAML bozuk ya da değerler geçersiz.
+    """
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ScanFileError(f"görev dosyası okunamadı: {path} ({exc})") from exc
+    if not isinstance(raw, dict) or "cokgen" not in raw:
+        parse_scan(raw)
+        return ScanSource(raw)
+    name = raw.pop("cokgen")
+    if "koseler" in raw:
+        raise ScanFileError("koseler ve cokgen birlikte yazılamaz")
+    if not isinstance(name, str) or not name.strip():
+        raise ScanFileError(f"cokgen bir dosya adı olmalı: {name!r}")
+    polygon_path = path.parent / name  # görev dosyasının klasörüne göre
+    try:
+        text = polygon_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ScanFileError(f"çokgen dosyası okunamadı: {polygon_path} ({exc})") from exc
+    source = ScanSource(raw, parse_polygon(text))
+    source.area(source.polygon[0] if source.polygon else None)  # ayarlar ve biçim şimdi denetlenir
+    return source
+
+
 def parse_scan(raw: Any) -> ScanArea:
     """Ayrıştırılmış YAML verisinden doğrulanmış `ScanArea` üretir."""
     if not isinstance(raw, dict):
@@ -130,14 +220,10 @@ def parse_scan(raw: Any) -> ScanArea:
     )
 
 
-def load_scan(path: Path) -> ScanArea:
-    """UTF-8 YAML görev dosyasını okur.
+def load_scan(path: Path, home: LatLon | None = None) -> ScanArea:
+    """Görev dosyasını okur; haritadan çizilen alanda `home` (kalkış noktası) gerekir.
 
     Raises:
-        ScanFileError: Dosya okunamadı, YAML bozuk ya da değerler geçersiz.
+        ScanFileError: Dosya okunamadı, değerler geçersiz ya da kalkış noktası verilmedi.
     """
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise ScanFileError(f"görev dosyası okunamadı: {path} ({exc})") from exc
-    return parse_scan(raw)
+    return load_source(path).area(home)

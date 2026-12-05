@@ -1,0 +1,7 @@
+# Haritada çizilen alanı tarama (Aşama 5). Çokgen: Mission Planner > PLAN > Draw Polygon > Save.
+irtifa_m: 10              # yazılmazsa 10; güvenlik tavanı 25
+gorus_genisligi_m: 10     # kameranın yerde gördüğü genişlik. VARSAYIM: kamerayla ölçülmedi
+ortusme: 0.2
+sapma_payi_m: 1.5
+aci_derece:               # boşsa en uzun kenara paralel
+cokgen: alanim.poly       # bu dosyanın klasörüne göre

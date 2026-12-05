@@ -26,7 +26,14 @@ from pathlib import Path
 
 from suyla_autonomy.config import AppConfig, ConfigError, load_config
 from suyla_autonomy.link import Link, LinkState, MavTransport, TransportFactory
-from suyla_autonomy.mission import Mission, Phase, check_plan, fence_radius_limit
+from suyla_autonomy.mission import (
+    Mission,
+    Phase,
+    PlanError,
+    Prepare,
+    check_plan,
+    fence_radius_limit,
+)
 from suyla_autonomy.planner import plan_scan
 from suyla_autonomy.routes import Route, RouteError, get_route
 from suyla_autonomy.safety import (
@@ -36,8 +43,8 @@ from suyla_autonomy.safety import (
     load_expected_params,
     unverified_params,
 )
-from suyla_autonomy.scan_file import ScanFileError, load_scan
-from suyla_autonomy.vehicle import Snapshot, VehicleState
+from suyla_autonomy.scan_file import ScanArea, ScanFileError, ScanSource, load_source
+from suyla_autonomy.vehicle import Position, Snapshot, VehicleState
 
 logger = logging.getLogger("suyla_autonomy")
 
@@ -95,6 +102,7 @@ def run(
     expected: Mapping[str, float] | None = None,
     route: Route | None = None,
     exit_when_done: bool = False,
+    prepare: Prepare | None = None,
 ) -> int:
     """`seconds` kadar (0: durdurulana kadar) bağlantıyı yürütür ve durumu yazar.
 
@@ -104,7 +112,7 @@ def run(
     expected = expected or {}
     link = Link(config.connection, config.telemetry, factory, tuple(expected))
     gate = SafetyGate(config.safety, link)
-    mission = None if route is None else Mission(route, config.mission, gate)
+    mission = None if route is None else Mission(route, config.mission, gate, prepare)
     checked_connection = 0  # ayarları denetlenmiş bağlantı numarası
     params_ok = not expected  # bu bağlantıda güvenlik ayarları doğrulandı mı
     connected_since = 0.0
@@ -187,6 +195,30 @@ def _report_params(expected: Mapping[str, float], actual: Mapping[str, float]) -
     return False
 
 
+def scan_route(area: ScanArea, name: str, config: AppConfig) -> Route:
+    route = plan_scan(area).to_route(name)
+    return replace(route, arrival_radius_m=config.mission.scan_arrival_radius_m)
+
+
+def map_scan(
+    source: ScanSource, name: str, config: AppConfig, expected: Mapping[str, float]
+) -> Prepare:
+    """Haritadan çizilen alan: rota kalkış noktası bilinince çıkarılır ve sınırlarla denetlenir."""
+
+    def prepare(home: Position) -> Route:
+        try:
+            route = scan_route(source.area((home.lat, home.lon)), name, config)
+        except ScanFileError as exc:
+            raise PlanError(str(exc)) from exc
+        problems = check_plan(route, config.mission, config.safety, fence_radius_limit(expected))
+        if problems:
+            raise PlanError("; ".join(problems))
+        logger.info("Haritadaki alan kalkış noktasına göre planlandı: %s", route.description)
+        return route
+
+    return prepare
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="suyla_autonomy", description="SUYLA görev yazılımı")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -229,15 +261,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         expected = load_expected_params(Path(config.safety.param_file))
         problems = check_consistency(config.safety, config.connection.source_system, expected)
         route = None
+        prepare = None
         if args.gorev is not None:
             route = get_route(args.gorev)
         elif args.tarama is not None:
-            plan = plan_scan(load_scan(args.tarama))
-            radius = config.mission.scan_arrival_radius_m
-            route = replace(plan.to_route(args.tarama.stem), arrival_radius_m=radius)
+            source = load_source(args.tarama)
+            name = args.tarama.stem
+            if source.polygon is None:
+                route = scan_route(source.area(), name, config)
+            else:  # rota kalkış noktası bilinince çıkar; şimdilik boş yer tutucu
+                route = Route(name, "haritadan çizilen alanı tarama", ())
+                prepare = map_scan(source, name, config, expected)
         elif args.bitince_cik:
             raise ConfigError("--bitince-cik yalnız --gorev ya da --tarama ile kullanılır")
-        if route is not None:
+        if route is not None and prepare is None:
             problems += check_plan(
                 route, config.mission, config.safety, fence_radius_limit(expected)
             )
@@ -247,7 +284,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("Yapılandırma hatası: %s", exc)
         return 2
     logging.getLogger().setLevel(config.logging.numeric_level)
-    return run(config, args.saniye, expected=expected, route=route, exit_when_done=args.bitince_cik)
+    return run(
+        config,
+        args.saniye,
+        expected=expected,
+        route=route,
+        exit_when_done=args.bitince_cik,
+        prepare=prepare,
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,16 @@
+# Gazebo sahnesine yerleştirilen hedefler (yalnız simülasyon). Konum kalkışa göre [kuzey, doğu] m,
+# yon: kuzeyden saat yönünde derece. Yerleri bilindiği için bulma oranı bunlardan ölçülür.
+# `foto` türü, hava fotoğrafında zaten bulunan nesnedir (modeli eklenmez, yalnız doğru cevapta sayılır).
+hedefler:
+  - {ad: insan1, sinif: person, model: person_standing, kuzey: 48, dogu: 0, yon: 30}
+  - {ad: insan2, sinif: person, model: casual_female, kuzey: 44, dogu: 7, yon: 200}
+  - {ad: insan3, sinif: person, model: casual_female, kuzey: 36, dogu: 5, yon: 90}
+  - {ad: insan4, sinif: person, model: person_standing, kuzey: 55, dogu: 36, yon: 310}
+  - {ad: insan5, sinif: person, model: casual_female, kuzey: 52, dogu: -26, yon: 0}
+  - {ad: insan6, sinif: person, model: person_standing, kuzey: 36, dogu: -29, yon: 140}
+  - {ad: insan7, sinif: person, model: person_standing, kuzey: 20, dogu: 15, yon: 250}
+  - {ad: insan8, sinif: person, model: casual_female, kuzey: 12, dogu: -30, yon: 60}
+  - {ad: kamyonet, sinif: car, model: pickup, kuzey: 47, dogu: -5, yon: 20}
+  - {ad: kucuk_araba, sinif: car, model: hatchback_blue, kuzey: 57, dogu: -8, yon: 80}
+  - {ad: arazi_araci, sinif: car, model: suv, kuzey: 18, dogu: 23, yon: 100}
+  - {ad: fotodaki_araba, sinif: car, model: foto, kuzey: 39, dogu: 18, yon: 90}
