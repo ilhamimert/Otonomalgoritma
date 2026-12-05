@@ -4,4 +4,5 @@ gorus_genisligi_m: 10     # kameranın yerde gördüğü genişlik. VARSAYIM: ka
 ortusme: 0.2
 sapma_payi_m: 1.5
 aci_derece:               # boşsa en uzun kenara paralel
+aranan: [person]          # tespitinde sorulacak sınıflar (Aşama 6); yazılmazsa person
 cokgen: alanim.poly       # bu dosyanın klasörüne göre

@@ -145,6 +145,7 @@ class MissionConfig:
     refusal_timeout_s: float = 10.0  # güvenlik kapısı bu süre boyunca komutu reddederse görev iner
     cancel_mode: str = "LOITER"  # operatör iptalinde geçilecek mod
     ready_hold_s: float = 3.0  # başlama koşulları bu süre kesintisiz sağlanınca görev başlar
+    inspect_timeout_s: float = 120.0  # tespit noktasında en çok bekleme; sonra taramaya dönülür
 
     def __post_init__(self) -> None:
         _positive(
@@ -162,11 +163,61 @@ class MissionConfig:
             leg_timeout_s=self.leg_timeout_s,
             landing_timeout_s=self.landing_timeout_s,
             refusal_timeout_s=self.refusal_timeout_s,
+            inspect_timeout_s=self.inspect_timeout_s,
         )
         if not (math.isfinite(self.hold_s) and self.hold_s >= 0):
             raise ConfigError(f"mission.hold_s sıfır ya da büyük ve sonlu olmalı: {self.hold_s}")
         if self.cancel_mode not in CANCEL_MODES:
             raise ConfigError(f"mission.cancel_mode {CANCEL_MODES} değerlerinden biri olmalı")
+
+
+@dataclass(frozen=True)
+class VisionConfig:
+    """Görüntü işleme mesajları (Aşama 6). Yalnız bu bilgisayardan, yalnız bilgi."""
+
+    port: int = 5006  # görüntü işlemenin ikinci hedefi; panel 5005'i kullanır
+    max_age_s: float = 1.0  # zaman damgası bundan eski (ya da ileri) mesaj atılır
+    status_timeout_s: float = 2.5  # bu süre "ok" durumu gelmezse tespitler atılır
+    min_confidence: float = 0.5  # operatöre sorulacak tespitin en az güveni
+    confirm_frames: int = 5  # aynı takip bu kadar kabul edilmiş karede görülünce sorulur
+    dedup_radius_m: float = 10.0  # aynı sınıf için daha önce sorulan yere bu kadar yakınsa sorulmaz
+    false_alarm_radius_m: float = 3.0  # operatör "yanlış alarm" dediyse hatırlanan yarıçap
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.port <= MAX_PORT:
+            raise ConfigError(f"vision.port 1-{MAX_PORT} olmalı: {self.port}")
+        _positive("vision", max_age_s=self.max_age_s, status_timeout_s=self.status_timeout_s)
+        if not 0.0 < self.min_confidence <= 1.0:
+            raise ConfigError(f"vision.min_confidence 0-1 arası olmalı: {self.min_confidence}")
+        if self.confirm_frames < 1:
+            raise ConfigError(f"vision.confirm_frames en az 1 olmalı: {self.confirm_frames}")
+        if not (math.isfinite(self.dedup_radius_m) and self.dedup_radius_m >= 0):
+            raise ConfigError(
+                f"vision.dedup_radius_m sıfır ya da büyük olmalı: {self.dedup_radius_m}"
+            )
+        if not 0 <= self.false_alarm_radius_m <= self.dedup_radius_m:
+            raise ConfigError(
+                "vision.false_alarm_radius_m sıfır ile dedup_radius_m arasında olmalı: "
+                f"{self.false_alarm_radius_m}"
+            )
+
+
+@dataclass(frozen=True)
+class OperatorConfig:
+    """Operatöre tespit sorma (Aşama 6). Helikopter soru için durmaz."""
+
+    question_interval_s: float = 5.0  # iki soru arasında en az bu kadar
+    max_questions: int = 30  # görev başına; sonrası yalnız kaydedilir
+    answer_timeout_s: float = 60.0  # cevaplanmayan soru "cevapsız" diye kaydedilip geçilir
+
+    def __post_init__(self) -> None:
+        _positive("operator", answer_timeout_s=self.answer_timeout_s)
+        if not (math.isfinite(self.question_interval_s) and self.question_interval_s >= 0):
+            raise ConfigError("operator.question_interval_s sıfır ya da büyük olmalı")
+        if self.max_questions < 0:
+            raise ConfigError(
+                f"operator.max_questions sıfır ya da büyük olmalı: {self.max_questions}"
+            )
 
 
 @dataclass(frozen=True)
@@ -177,6 +228,8 @@ class AppConfig:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     mission: MissionConfig = field(default_factory=MissionConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
+    operator: OperatorConfig = field(default_factory=OperatorConfig)
 
 
 _Section = TypeVar(
@@ -187,6 +240,8 @@ _Section = TypeVar(
     LoggingConfig,
     SafetyConfig,
     MissionConfig,
+    VisionConfig,
+    OperatorConfig,
 )
 
 
@@ -228,6 +283,8 @@ def parse_config(raw: Any) -> AppConfig:
         logging=_build(LoggingConfig, raw.get("logging"), "logging"),
         safety=_build(SafetyConfig, raw.get("safety"), "safety"),
         mission=_build(MissionConfig, raw.get("mission"), "mission"),
+        vision=_build(VisionConfig, raw.get("vision"), "vision"),
+        operator=_build(OperatorConfig, raw.get("operator"), "operator"),
     )
 
 

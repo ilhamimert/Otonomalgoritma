@@ -2,6 +2,12 @@
 
 `BEKLE → GUIDED → KALKIŞ → (GİDİŞ → BEKLEME)* → EVE DÖNÜŞ → İNİŞ → BİTTİ`
 
+Tespit noktasına dönüş (Aşama 6, yalnız operatör `t` deyince `revisit` ile):
+`GİDİŞ/BEKLEME → TESPİT NOKTASINA DÖNÜŞ → TESPİT NOKTASINDA BEKLEME → TARAMAYA DÖNÜŞ → GİDİŞ`.
+Dönüş, operatörün istediği andaki konuma yapılır, sonra aynı rota noktasına devam edilir: şeritte
+boşluk kalmaz. Helikopter yalnız daha önce bulunduğu bir noktaya, rota irtifasında gider; nesneye
+yaklaşmaz (kural 7).
+
 Bu modül kendi başına komut göndermez ve bağlantıya dokunmaz: her turda `step(snapshot, now)`
 çağrılır, komutlar yalnızca `SafetyGate.request` üzerinden gider (CLAUDE.md kural 2). Arm ve rotoru
 başlatmak yalnız pilotun işidir (kural 3): görev, pilot arm edip rotoru başlattıktan sonra başlar.
@@ -62,6 +68,9 @@ class Phase(Enum):
     TAKEOFF = "kalkış"
     GOTO = "noktaya gidiş"
     HOLD = "bekleme"
+    REVISIT = "tespit noktasına dönüş"
+    INSPECT = "tespit noktasında bekleme"
+    REJOIN = "taramaya dönüş"
     RETURN = "eve dönüş"
     LANDING = "iniş"
     ABORTING = "iptal: iniş"
@@ -73,6 +82,8 @@ class Phase(Enum):
 
 
 TERMINAL = frozenset({Phase.DONE, Phase.CANCELLED, Phase.PILOT, Phase.FAILED, Phase.ABORTED})
+ROUTE_PHASES = frozenset({Phase.GOTO, Phase.HOLD})  # rota gezilirken
+DETOUR_PHASES = frozenset({Phase.REVISIT, Phase.INSPECT, Phase.REJOIN})  # tespit noktası sapması
 
 
 class PlanError(ValueError):
@@ -172,12 +183,18 @@ class Mission:
         self._abort_reason = ""
         self._last_problems = ""
         self._ready_since: float | None = None
+        self._revisit: tuple[float, float] | None = None  # operatörün istediği tespit noktası
+        self._rejoin: tuple[float, float] | None = None  # taramadan ayrılınan nokta
+        self._inspect_until = 0.0
         self._handlers: dict[Phase, Callable[[Snapshot, float], None]] = {
             Phase.WAITING: self._waiting,
             Phase.GUIDED: self._guided,
             Phase.TAKEOFF: self._takeoff,
             Phase.GOTO: self._goto,
             Phase.HOLD: self._hold,
+            Phase.REVISIT: self._revisiting,
+            Phase.INSPECT: self._inspecting,
+            Phase.REJOIN: self._rejoining,
             Phase.RETURN: self._return,
             Phase.LANDING: self._landing,
             Phase.ABORTING: self._landing,
@@ -216,6 +233,33 @@ class Mission:
             if not decision.allowed:
                 logger.warning("İptal modu istenemedi: %s", decision.reason)
         self._finish(Phase.CANCELLED, "operatör iptal etti", now)
+
+    def revisit(self, lat: float, lon: float, snapshot: Snapshot, now: float) -> bool:
+        """Operatör `t` dedi: (lat, lon) noktasına rota irtifasında dön ve orada bekle.
+
+        Yalnız rota gezilirken (ya da zaten bir sapmadayken) kabul edilir; kabul edilmezse False.
+        """
+        if self.finished or self.phase not in ROUTE_PHASES | DETOUR_PHASES:
+            logger.warning("Tespit noktasına dönülmedi: görev '%s' aşamasında", self.phase.value)
+            return False
+        position = snapshot.position
+        if position is None:
+            logger.warning("Tespit noktasına dönülmedi: konum bilinmiyor")
+            return False
+        if self.phase in ROUTE_PHASES:
+            self._rejoin = (position.lat, position.lon)
+        self._revisit = (lat, lon)
+        logger.info("Tespit noktasına dönülüyor: %.7f, %.7f", lat, lon)
+        self._set_phase(Phase.REVISIT, now)
+        return True
+
+    def resume(self, now: float) -> bool:
+        """Tespit noktası sapmasını bitirip taramaya döner; sapmada değilse False."""
+        if self.finished or self.phase not in (Phase.REVISIT, Phase.INSPECT):
+            return False
+        logger.info("Taramaya dönülüyor")
+        self._set_phase(Phase.REJOIN, now)
+        return True
 
     # --- aşamalar ------------------------------------------------------------------------
 
@@ -307,6 +351,35 @@ class Mission:
         else:
             self._set_phase(Phase.RETURN, now)
 
+    def _detour_target(self, point: tuple[float, float] | None) -> PositionTarget | None:
+        if point is None:
+            return None
+        return PositionTarget(point[0], point[1], self.route.waypoints[self._index].altitude_m)
+
+    def _revisiting(self, snapshot: Snapshot, now: float) -> None:
+        target = self._detour_target(self._revisit)
+        if target is not None and self._fly(target, snapshot, now, self.route.arrival_radius_m):
+            limit = self._config.inspect_timeout_s
+            logger.info("Tespit noktasına varıldı; en çok %.0f sn beklenecek", limit)
+            self._inspect_until = now + limit
+            self._set_phase(Phase.INSPECT, now)
+
+    def _inspecting(self, snapshot: Snapshot, now: float) -> None:
+        if now >= self._inspect_until:
+            logger.warning("Tespit noktasında bekleme süresi doldu; taramaya dönülüyor")
+            self._set_phase(Phase.REJOIN, now)
+            return
+        target = self._detour_target(self._revisit)
+        if target is not None:
+            self._fly(target, snapshot, now, self.route.arrival_radius_m)  # konum tutma
+
+    def _rejoining(self, snapshot: Snapshot, now: float) -> None:
+        target = self._detour_target(self._rejoin)
+        if target is None or self._fly(target, snapshot, now, self.route.arrival_radius_m):
+            logger.info("Taramaya dönüldü; nokta %d'ye devam", self._index + 1)
+            self._revisit = self._rejoin = None
+            self._set_phase(Phase.GOTO, now)
+
     def _return(self, snapshot: Snapshot, now: float) -> None:
         home = self._home
         if home is None:
@@ -374,6 +447,8 @@ class Mission:
             Phase.GUIDED: config.mode_timeout_s,
             Phase.TAKEOFF: config.takeoff_timeout_s,
             Phase.GOTO: config.leg_timeout_s,
+            Phase.REVISIT: config.leg_timeout_s,
+            Phase.REJOIN: config.leg_timeout_s,
             Phase.RETURN: config.leg_timeout_s,
             Phase.LANDING: config.landing_timeout_s,
             Phase.ABORTING: config.landing_timeout_s,
@@ -408,7 +483,7 @@ class Mission:
         if phase is not self.phase:
             logger.info("Görev aşaması: %s", phase.value)
         self.phase = phase
-        self._speed_due = phase in (Phase.GOTO, Phase.RETURN)
+        self._speed_due = phase in (Phase.GOTO, Phase.RETURN, Phase.REVISIT, Phase.REJOIN)
         self._phase_since = now
         self._last_sent = None
         self._refused_since = None

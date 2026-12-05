@@ -10,10 +10,11 @@ SUYLA **sivil** bir mikro helikopterdir (tek rotorlu, ArduPilot Heli). Bu bölü
 kendi başına yürütmesini sağlayan yazılımdır: kalkış, rota, alan tarama, görüntü işlemeden gelen
 tespitlere tepki, eve dönüş, iniş. GPS'li ve GPS'siz uçuş hedeflenir.
 
-**Durum (01.12.2026):** Parçalar elde değil. Aşama 1-4 simülatörde tamamlandı (salt okunur görev
+**Durum (05.12.2026):** Parçalar elde değil. Aşama 1-5 simülatörde tamamlandı (salt okunur görev
 yazılımı, komut beyaz listesi, güvenlik ayarları ve failsafe testleri, GUIDED'da kalkış-rota-eve
-dönüş-iniş: 5 rota, 10 koşunun 10'u müdahalesiz). Sırada Aşama 5 (görev planlayıcı). Bütün
-geliştirme simülasyonda (ArduPilot SITL) yapılır.
+dönüş-iniş, alan tarama). Aşama 6 (görüntü işlemeyle birleşme) simülatörde sahte ve kayıtlı
+tespitlerle sınandı; plan ve sonuçlar `docs/asama-6-plani.md`. Bütün geliştirme simülasyonda
+(ArduPilot SITL) yapılır.
 Simülasyonda geçen hiçbir şey gerçek uçuşta çalışıyor sayılmaz.
 
 ## 2. Mimari
@@ -189,9 +190,10 @@ parçası alınmaz.
 
 ## 4. Proje yapısı
 
-Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). `src/` içinde Aşama 2-4 dosyaları var
-(`__main__`, `config`, `link`, `vehicle`, `safety`, `commands`, `mission`, `routes`);
-`planner` ve `vision_link` sonraki aşamalarda.
+Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). Aşağıdaki listede olmayan Aşama 5-6
+dosyaları: `scan_file`, `preview` (görev dosyası ve önizleme), `detection_filter`, `questions`,
+`operator_desk` (tespit süzgeci, operatör soruları, terminal ve kayıt); araçlarda `sahte_tespit`
+(yalnız simülasyon), `sanal_kamera`, `gazebo_*`, `tespit_puanla`.
 
 ```text
 otonom-ucus/
@@ -212,8 +214,10 @@ otonom-ucus/
 └── tests/
 ```
 
-Görev durum makinesi (Aşama 4'te yazılan hali `mission.py`; TESPİT_BEKLE Aşama 6'da eklenecek):
+Görev durum makinesi (`mission.py`):
 `BEKLE → GUIDED → KALKIŞ → (GİDİŞ → BEKLEME)* → EVE DÖNÜŞ → İNİŞ → BİTTİ`.
+Aşama 6 (kullanıcı kararı 05.12, batarya için): tespitte durulmaz; yalnız operatör `t` derse
+`TESPİT NOKTASINA DÖNÜŞ → TESPİT NOKTASINDA BEKLEME → TARAMAYA DÖNÜŞ` sapması yapılır.
 Her durumdan `İPTAL`'e geçilebilir: hedef gönderimi durur, ayardaki moda (LOITER ya da RTL) geçilir.
 Pilot ya da ArduPilot modu değiştirirse durum makinesi `PİLOTTA` durumuna geçer, hiçbir şey
 göndermez ve kendiliğinden geri dönmez. Adım zamanında bitmezse ya da kapı komutu 10 sn

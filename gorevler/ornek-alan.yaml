@@ -4,6 +4,7 @@ gorus_genisligi_m: 10     # kameranın yerde gördüğü genişlik. VARSAYIM: ka
 ortusme: 0.2              # komşu şeritler en az %20 üst üste biner
 sapma_payi_m: 1.5         # araç bu kadar saparsa da alan görülsün (yazılmazsa 1.5)
 aci_derece:               # şerit yönü (kuzeyden saat yönünde); boşsa en uzun kenara paralel
+aranan: [person]          # tespitinde sorulacak sınıflar (Aşama 6); yazılmazsa person
 koseler:
   - [10, -30]
   - [10, 30]

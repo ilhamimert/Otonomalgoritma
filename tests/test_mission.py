@@ -547,3 +547,135 @@ def test_unsuitable_prepared_route_fails_without_sending_anything() -> None:
     assert bench.mission.outcome.phase is Phase.FAILED
     assert "alan uzakta" in bench.mission.outcome.reason
     assert bench.heli.sent == []
+
+
+# --- tespit noktasına dönüş (Aşama 6) -----------------------------------------------------------
+
+
+def here(bench: Bench) -> tuple[float, float]:
+    position = bench.heli.snapshot().position
+    assert position is not None
+    return position.lat, position.lon
+
+
+def run_until(bench: Bench, phase: Phase, index: int | None = None, limit_s: float = 600) -> None:
+    end = bench.now + limit_s
+    while bench.now < end:
+        bench.tick()
+        if bench.mission.phase is phase and (index is None or bench.mission._index == index):
+            return
+    raise AssertionError(f"{phase} aşamasına gelinmedi: {bench.mission.phase}")
+
+
+def revisit(bench: Bench, point: tuple[float, float]) -> bool:
+    return bench.mission.revisit(*point, bench.heli.snapshot(), bench.now)
+
+
+def test_revisit_returns_to_the_detection_holds_then_rejoins_where_it_left() -> None:
+    route = scan_route(1.0)
+    bench = Bench(route)
+    run_until(bench, Phase.GOTO, index=2)
+    bench.run(3, until_finished=False)
+    detection = here(bench)  # tespit anı
+    bench.run(4, until_finished=False)  # operatör düşünürken tarama sürdü
+    left = here(bench)
+    leg = bench.mission._index
+    sent_before = len(bench.heli.sent)
+
+    assert revisit(bench, detection)
+    run_until(bench, Phase.INSPECT)
+    assert distance_m(*here(bench), *detection) <= 1.0
+    assert bench.heli.alt == pytest.approx(route.waypoints[leg].altitude_m, abs=1.0)
+    bench.run(10, until_finished=False)  # konum tutar
+    assert bench.mission.phase is Phase.INSPECT
+    assert distance_m(*here(bench), *detection) <= 1.0
+
+    assert bench.mission.resume(bench.now)
+    run_until(bench, Phase.GOTO)
+    assert distance_m(*here(bench), *left) <= 1.0  # önce ayrıldığı yere döndü
+    assert bench.mission._index == leg  # aynı rota noktasına devam
+    bench.run(900)
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+    detour = bench.heli.sent[sent_before:]
+    assert {type(c) for c in detour} <= {PositionTarget, ChangeSpeed, SetMode}
+    first, second = legs(detour)[:2]
+    assert (first.lat, first.lon) == detection and (second.lat, second.lon) == left
+
+
+def test_holding_at_the_detection_ends_by_itself_after_the_time_limit() -> None:
+    bench = Bench(scan_route(1.0), replace(FAST, inspect_timeout_s=5.0))
+    run_until(bench, Phase.GOTO, index=1)
+    bench.run(2, until_finished=False)
+    assert revisit(bench, here(bench))
+    run_until(bench, Phase.INSPECT)
+    start = bench.now
+
+    run_until(bench, Phase.REJOIN)
+
+    assert bench.now - start == pytest.approx(5.0, abs=DT * 2)
+    bench.run(900)
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+
+
+def test_second_revisit_keeps_the_first_place_left_on_the_scan() -> None:
+    bench = Bench(scan_route(1.0))
+    run_until(bench, Phase.GOTO, index=1)
+    bench.run(3, until_finished=False)
+    first = here(bench)
+    bench.run(3, until_finished=False)
+    left = here(bench)
+    assert revisit(bench, first)
+    bench.run(1, until_finished=False)
+    assert revisit(bench, here(bench))  # sapmadayken yeni nokta
+
+    run_until(bench, Phase.INSPECT)
+    bench.mission.resume(bench.now)
+    run_until(bench, Phase.GOTO)
+
+    assert distance_m(*here(bench), *left) <= 1.0
+
+
+@pytest.mark.parametrize("phase", [Phase.WAITING, Phase.TAKEOFF, Phase.RETURN])
+def test_revisit_is_refused_outside_the_route(phase: Phase) -> None:
+    bench = Bench(scan_route(1.0))
+    if phase is not Phase.WAITING:
+        run_until(bench, phase, limit_s=900)
+    before = bench.mission.phase
+
+    assert not revisit(bench, (HOME.lat, HOME.lon))
+    assert bench.mission.phase is before
+
+
+def test_resume_is_refused_when_not_at_a_detection() -> None:
+    bench = Bench(scan_route(1.0))
+    run_until(bench, Phase.GOTO)
+
+    assert not bench.mission.resume(bench.now)
+    assert bench.mission.phase is Phase.GOTO
+
+
+def test_pilot_taking_over_while_holding_at_a_detection_stops_everything() -> None:
+    bench = Bench(scan_route(1.0))
+    run_until(bench, Phase.GOTO, index=1)
+    assert revisit(bench, here(bench))
+    run_until(bench, Phase.INSPECT)
+
+    bench.heli.mode = "LOITER"  # pilot kumandadan mod değiştirdi
+    bench.run(2)
+    sent = len(bench.heli.sent)
+    bench.run(10, until_finished=False)
+
+    assert bench.mission.outcome is not None and bench.mission.outcome.phase is Phase.PILOT
+    assert len(bench.heli.sent) == sent
+
+
+def test_revisit_that_cannot_be_reached_lands_like_any_other_leg() -> None:
+    bench = Bench(scan_route(1.0), replace(FAST, leg_timeout_s=10.0))
+    run_until(bench, Phase.GOTO, index=1)
+    bench.heli.stuck = True
+    lat, lon = offset_position(HOME, 20, 0)
+
+    assert revisit(bench, (lat, lon))
+    bench.run(30)
+
+    assert bench.mission.phase in (Phase.ABORTING, Phase.ABORTED)

@@ -212,7 +212,7 @@ yok). Aşama 4 kabul rotalarından ayrıdır ([routes.py](src/suyla_autonomy/rou
 `SHAPE_ROUTES`). Mission Planner'da iz silinirse `Config → Planner` altındaki iz uzunluğunu
 artırın.
 
-## Aşama 5: Alan tarama (sürüyor)
+## Aşama 5: Alan tarama (tamamlandı, yalnız simülatörde)
 
 Görev dosyası, planlayıcı, uçmadan önizleme, `--tarama` ve Mission Planner çokgeni tamam. Haritadan
 çizilen alan 04.12.2026'da simülatörde bir kez uçuruldu (`gorevler\alanim.yaml`, 3473 m²): müdahalesiz
@@ -222,10 +222,10 @@ Batarya yeterliliği **ölçülmedi:** simülatör gerilimi gerçek boşalmayı 
 modeli havada 2891 mAh saydı (planlanan hücreler 3000 mAh).
 
 **Alanı haritada çizmek:** Mission Planner > PLAN > sağ tık > Draw Polygon > Add Polygon Point, sonra
-Save Polygon (`gorevlerlanim.poly`). [gorevler/alanim.yaml](gorevler/alanim.yaml) bu dosyayı
+Save Polygon (`gorevler\alanim.poly`). [gorevler/alanim.yaml](gorevler/alanim.yaml) bu dosyayı
 `cokgen:` ile gösterir. Metreye çevirme görev başlarken **gerçek kalkış noktasına** göre yapılır;
 alan sınırları aşıyorsa hiçbir komut gönderilmeden görev biter. Önizlemede kalkış noktası verilir:
-`... preview gorevlerlanim.yaml --kalkis=-35.363261,149.165230`
+`... preview gorevler\alanim.yaml --kalkis=-35.363261,149.165230`
 
 Simülatör ölçümü (04.12, örnek alan, 10 m görüş **varsayımı**): alanın %100'ü görüldü, alan dışına
 taşma en çok 0,58 m, tarama bölümü 143 sn. Hız (`tests/sitl/test_hiz.py`): istenen 3 m/sn, sürekli
@@ -255,6 +255,57 @@ Resim `logs\ornek-alan-onizleme.svg` dosyasına yazılır (tarayıcıda açılı
   eğikse sonda çevre turu.
 - Kapsama, helikopterin yerde çapı `gorus_genisligi_m` olan bir daire gördüğü **varsayımına**
   dayanır. Süre tahmini simülatör koşularından gelir.
+
+## Aşama 6: Görüntü işlemeyle birleşme (yalnız simülatörde)
+
+`--tarama` görevinde görev yazılımı görüntü işlemenin mesajlarını da dinler (`127.0.0.1:5006`,
+şema: görüntü işleme deposundaki `docs/protocol.md`). Aranan nesne bulununca **helikopter
+durmaz** (batarya için), tespit terminalde sorulur ve soru gelince terminal bip sesi çıkarır:
+
+```
+TESPİT 1: person %90, kalkıştan 16 m kuzey, 9 m doğu, irtifa 10 m
+    t = geri dön ve orada dur   d = gördüm, devam   y = yanlış alarm   i = görevi iptal et
+```
+
+| Tuş | Ne olur |
+| --- | --- |
+| `t` | Tespit anındaki noktaya, tarama irtifasında döner ve bekler (en çok `mission.inspect_timeout_s`, 120 sn). Sonra `d` ile ya da süre dolunca önce ayrıldığı noktaya, oradan aynı şeride döner |
+| `d` | Durmaz. Yer 10 m hatırlanır, yakınındaki yeni takipler sorulmaz |
+| `y` | Durmaz. Yer yalnız 3 m hatırlanır (yakındaki gerçek bir insan gizlenmesin) |
+| `i` | Görev iptali (Ctrl+C ile aynı) |
+
+Görüntü işleme her uçuşta açık olmalı; depodaki ayarı (`sender.extra_targets`) 5006'ya da yollar:
+
+```powershell
+# görüntü işleme deposunda
+.\.venv\Scripts\python.exe -m suyla_vision
+# bu depoda (simülatör ve pilot hazırken)
+.\.venv\Scripts\python.exe -m suyla_autonomy --adres tcp:127.0.0.1:5762 --tarama gorevler\alanim.yaml --gunluk logs\gorev.log
+```
+
+- **Ne sorulur:** görev dosyasındaki `aranan` sınıfları (varsayılan `[person]`; araç aramak için
+  `[car, truck]`). Kuş, drone ve aranmayan her şey soru üretmez; görüntü işleme yine hepsini bulur.
+  Güven en az 0,5, aynı takip en az 5 karede görülmüş olmalı (`vision` bölümü).
+- **Ne yok sayılır:** şemaya uymayan, 1 sn'den eski, durumu `ok` olmayan, başka oturumdan gelen ya
+  da sırası geride kalan mesaj; yok sayılanlar nedenleriyle günlüğe yazılır.
+- **Sınırlar:** iki soru arasında en az 5 sn; görev başına 30 soru, sonrası yalnız kaydedilir;
+  60 sn cevaplanmayan soru "cevapsız" geçer (`operator` bölümü). Helikopter tespit noktasındayken
+  yeni soru gösterilmez ve yeni tespit sorulmaz.
+- **Kayıt:** `logs\tespitler-<tarih-saat>.jsonl`, her tespit bir satır: sonuç, zamanlar, sınıf,
+  güven, kutu, helikopterin enlem, boylam ve irtifası. Nesnenin yerdeki konumu **hesaplanmaz**
+  (kamera açıları bilinmiyor); helikopterin yönü de kayıtta yok.
+- Yeni MAVLink komutu yok: dönüş, beyaz listedeki GUIDED konum hedefiyle yapılır. Pilot mod
+  değiştirirse yazılım susar.
+
+**Görüntü işleme olmadan deneme:** [tools/sahte_tespit.py](tools/sahte_tespit.py) (yalnız
+simülasyon) belirli anlarda sahte insan, ayrıca bayat, donmuş ve başka oturumdan mesaj gönderir;
+`--kayit` ile kaydedilmiş gerçek görüntü işleme mesajlarını yeniden oynatır.
+
+```powershell
+.\.venv\Scripts\python.exe tools\sahte_tespit.py --insan 70 --bayat 110 --donmus 125 --baska-oturum 140 --insan 165
+```
+
+Simülatör sonuçları (05.12.2026, `gorevler\alanim.yaml`): [docs/asama-6-plani.md](docs/asama-6-plani.md).
 
 ## Kamera açısı hesabı
 

@@ -143,3 +143,24 @@ def test_missing_polygon_file_is_reported(tmp_path: Path) -> None:
 
     with pytest.raises(ScanFileError, match="çokgen dosyası okunamadı"):
         load_source(task)
+
+
+def test_searched_classes_default_to_person_and_can_be_listed() -> None:
+    assert parse_scan({"gorus_genisligi_m": 8, "koseler": SQUARE}).targets == ("person",)
+    area = parse_scan({"gorus_genisligi_m": 8, "koseler": SQUARE, "aranan": ["car", "truck"]})
+    assert area.targets == ("car", "truck")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ([], "boş olmayan"),
+        (["person", "person"], "tekrarsız"),
+        (["insan"], "bilinmeyen sınıf: insan"),
+        ("person", "liste"),
+        ([1], "liste"),
+    ],
+)
+def test_bad_searched_classes_are_rejected(value: object, message: str) -> None:
+    with pytest.raises(ScanFileError, match=message):
+        parse_scan({"gorus_genisligi_m": 8, "koseler": SQUARE, "aranan": value})

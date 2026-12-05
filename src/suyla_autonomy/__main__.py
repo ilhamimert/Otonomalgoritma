@@ -9,6 +9,10 @@ Görev bitince program **çıkmaz** (çıkarsa heartbeat kesilir, yer istasyonu 
 girer); `--bitince-cik` ile çıkar. Görev sırasında `Ctrl+C` görevi iptal eder (ayardaki moda
 geçer), ikinci `Ctrl+C` çıkar.
 
+`--tarama` görevinde görüntü işleme mesajları da dinlenir (Aşama 6, `operator_desk`): aranan
+nesne bulununca helikopter durmaz, terminalde sorulur; tuşlar `t`, `d`, `y`, `i`. Sonuçlar
+`logs/tespitler-*.jsonl` dosyasına yazılır.
+
 Çıkış kodları: 0 en az bir kez bağlanıldı (görevde: başarıyla bitti), 1 hiç bağlanılamadı,
 2 yapılandırma/argüman hatası, 3 görev başarıyla bitmedi.
 """
@@ -22,9 +26,11 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from suyla_autonomy.config import AppConfig, ConfigError, load_config
+from suyla_autonomy.detection_filter import DetectionFilter
 from suyla_autonomy.link import Link, LinkState, MavTransport, TransportFactory
 from suyla_autonomy.mission import (
     Mission,
@@ -34,7 +40,9 @@ from suyla_autonomy.mission import (
     check_plan,
     fence_radius_limit,
 )
+from suyla_autonomy.operator_desk import DetectionLog, OperatorDesk, console_keys
 from suyla_autonomy.planner import plan_scan
+from suyla_autonomy.questions import Questions
 from suyla_autonomy.routes import Route, RouteError, get_route
 from suyla_autonomy.safety import (
     SafetyGate,
@@ -45,6 +53,7 @@ from suyla_autonomy.safety import (
 )
 from suyla_autonomy.scan_file import ScanArea, ScanFileError, ScanSource, load_source
 from suyla_autonomy.vehicle import Position, Snapshot, VehicleState
+from suyla_autonomy.vision_link import VisionLink, VisionReceiver, open_socket
 
 logger = logging.getLogger("suyla_autonomy")
 
@@ -53,6 +62,7 @@ DEFAULT_CONFIG = Path("config.yaml")
 UNKNOWN = "-"
 PARAM_TIMEOUT_S = 10.0  # ayarlar bu sürede okunamazsa eksikler bildirilir
 EXIT_MISSION_FAILED = 3
+DETECTION_LOG_DIR = Path("logs")
 
 Clock = Callable[[], float]
 
@@ -103,11 +113,13 @@ def run(
     route: Route | None = None,
     exit_when_done: bool = False,
     prepare: Prepare | None = None,
+    desk: OperatorDesk | None = None,
 ) -> int:
     """`seconds` kadar (0: durdurulana kadar) bağlantıyı yürütür ve durumu yazar.
 
     `expected` verilirse her bağlantıda araçtaki güvenlik ayarları bununla karşılaştırılır.
     `route` verilirse o rotanın görevi, araçtaki ayarlar doğrulandıktan sonra başlar.
+    `desk` verilirse görev sırasında görüntü tespitleri operatöre sorulur.
     """
     expected = expected or {}
     link = Link(config.connection, config.telemetry, factory, tuple(expected))
@@ -153,6 +165,11 @@ def run(
                 # denetimleri her turda çalışmalıdır.
                 if mission is not None and (params_ok or mission.phase is not Phase.WAITING):
                     mission.step(snapshot, now)
+                if desk is not None and mission is not None:
+                    if mission.finished:
+                        desk.finish(now)
+                    else:
+                        desk.step(mission, snapshot, now)
                 if now >= next_report:
                     phase = None if mission is None else mission.phase
                     logger.info("%s", format_status(link.state, snapshot, phase))
@@ -172,6 +189,8 @@ def run(
     except KeyboardInterrupt:
         logger.info("Durduruldu")
     finally:
+        if desk is not None:
+            desk.finish(clock())
         link.close()
     if not link.connections:
         return 1
@@ -219,6 +238,29 @@ def map_scan(
     return prepare
 
 
+def build_desk(config: AppConfig, targets: Sequence[str], log_path: Path) -> OperatorDesk:
+    """Görüntü alıcısını açar (yalnız 127.0.0.1) ve operatör masasını kurar.
+
+    Raises:
+        OSError: Port açılamadı (ör. başka bir program kullanıyor).
+    """
+    receiver = VisionReceiver(VisionLink(config.vision), open_socket(config.vision.port))
+    detections = DetectionFilter(targets, config.vision)
+    logger.info(
+        "Görüntü işleme dinleniyor: 127.0.0.1:%d; aranan: %s",
+        config.vision.port,
+        ", ".join(targets),
+    )
+    return OperatorDesk(
+        receiver,
+        detections,
+        Questions(config.operator, detections),
+        console_keys(),
+        DetectionLog(log_path),
+        lambda: time.time_ns() // 1_000_000,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="suyla_autonomy", description="SUYLA görev yazılımı")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -239,6 +281,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="görevi başlatır (pilot arm edip rotoru başlatınca); rotalar: routes.py",
     )
     parser.add_argument(
+        "--gunluk",
+        type=Path,
+        metavar="DOSYA",
+        help="ekrana yazılanları ayrıca bu dosyaya da yaz (UTF-8)",
+    )
+    parser.add_argument(
         "--bitince-cik",
         action="store_true",
         help="görev bitince çık (varsayılan: çıkma, heartbeat sürsün)",
@@ -252,6 +300,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = build_parser().parse_args(argv)
+    if args.gunluk is not None:
+        args.gunluk.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(args.gunluk, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logging.getLogger().addHandler(handler)
     try:
         if args.saniye < 0:
             raise ConfigError("--saniye negatif olamaz")
@@ -262,10 +315,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         problems = check_consistency(config.safety, config.connection.source_system, expected)
         route = None
         prepare = None
+        targets: tuple[str, ...] = ()
         if args.gorev is not None:
             route = get_route(args.gorev)
         elif args.tarama is not None:
             source = load_source(args.tarama)
+            targets = source.targets
             name = args.tarama.stem
             if source.polygon is None:
                 route = scan_route(source.area(), name, config)
@@ -284,6 +339,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("Yapılandırma hatası: %s", exc)
         return 2
     logging.getLogger().setLevel(config.logging.numeric_level)
+    desk = None
+    if targets:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        try:
+            desk = build_desk(config, targets, DETECTION_LOG_DIR / f"tespitler-{stamp}.jsonl")
+        except OSError as exc:
+            logger.error("Görüntü işleme portu açılamadı (%d): %s", config.vision.port, exc)
+            return 2
     return run(
         config,
         args.saniye,
@@ -291,6 +354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         route=route,
         exit_when_done=args.bitince_cik,
         prepare=prepare,
+        desk=desk,
     )
 
 

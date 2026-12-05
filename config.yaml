@@ -39,6 +39,21 @@ mission:                        # yalnız --gorev ile kullanılır (Aşama 4)
   refusal_timeout_s: 10.0       # kapı bu süre komutu reddederse görev iner
   cancel_mode: LOITER           # operatör iptalinde: LOITER | RTL
   ready_hold_s: 3.0             # başlama koşulları bu süre kesintisiz sağlanınca görev başlar
+  inspect_timeout_s: 120.0      # "t" ile dönülen tespit noktasında en çok bekleme; sonra taramaya döner
+
+vision:                         # görüntü işleme mesajları (Aşama 6); yalnız bilgi, yalnız 127.0.0.1
+  port: 5006                    # görüntü işlemenin ikinci hedefi (panel 5005'te)
+  max_age_s: 1.0                # zaman damgası bundan eski mesaj atılır
+  status_timeout_s: 2.5         # bu süre "ok" durumu gelmezse tespitler atılır
+  min_confidence: 0.5           # operatöre sorulacak tespitin en az güveni
+  confirm_frames: 5             # aynı takip bu kadar karede görülünce sorulur (30 fps'te ~0,2 sn)
+  dedup_radius_m: 10.0          # aynı sınıf için daha önce sorulan yere bu kadar yakınsa sorulmaz
+  false_alarm_radius_m: 3.0     # "y" (yanlış alarm) denen yer yalnız bu yarıçapta hatırlanır
+
+operator:                       # tespit soruları (Aşama 6); helikopter soru için durmaz
+  question_interval_s: 5.0      # iki soru arasında en az
+  max_questions: 30             # görev başına; sonrası yalnız kaydedilir
+  answer_timeout_s: 60.0        # cevaplanmayan soru "cevapsız" diye kaydedilip geçilir
 
 logging:
   level: INFO                  # DEBUG | INFO | WARNING | ERROR

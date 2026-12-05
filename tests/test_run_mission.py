@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -222,3 +223,16 @@ def test_map_area_is_planned_at_takeoff_and_rejected_if_too_far() -> None:
     assert route.arrival_radius_m == 1.0 and len(route.waypoints) > 4
     with pytest.raises(PlanError, match="uzakta"):
         prepare(Position(-35.3650, 149.165230, 0.0))  # ~190 m güneyden kalkış
+
+
+def test_log_file_option_copies_the_screen_output(tmp_path: Path) -> None:
+    log = tmp_path / "alt" / "gunluk.txt"
+
+    config = str(ROOT / "config.yaml")
+    assert main(["--config", config, "--gorev", "yok", "--gunluk", str(log)]) == 2
+
+    assert "Yapılandırma hatası" in log.read_text("utf-8")
+    for handler in list(logging.getLogger().handlers):
+        if isinstance(handler, logging.FileHandler):
+            handler.close()
+            logging.getLogger().removeHandler(handler)

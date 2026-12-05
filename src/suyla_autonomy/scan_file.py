@@ -29,6 +29,13 @@ MIN_AREA_M2 = 1.0
 TURN_TOLERANCE = 1e-9
 
 MAX_LATITUDE, MAX_LONGITUDE = 90.0, 180.0
+# Görüntü işleme modellerinin sınıf adları (suyla-vision docs/protocol.md). Yazım hatası aranan
+# nesneyi sessizce hiç bulunmaz yapacağı için listede olmayan ad reddedilir.
+KNOWN_CLASSES = (
+    "person", "bicycle", "motorcycle", "car", "bus", "truck",
+    "airplane", "drone", "helicopter", "bird",
+)  # fmt: skip
+DEFAULT_TARGETS = ("person",)
 
 Point = tuple[float, float]  # (kuzey_m, doğu_m)
 LatLon = tuple[float, float]  # (enlem, boylam), derece
@@ -46,6 +53,7 @@ class ScanArea:
     overlap: float = DEFAULT_OVERLAP  # komşu şeritlerin en az üst üste binme oranı
     angle_deg: float | None = None  # şerit yönü (kuzeyden saat yönünde); None: otomatik
     edge_margin_m: float = DEFAULT_EDGE_MARGIN_M  # araç bu kadar saparsa da alan görülür
+    targets: tuple[str, ...] = DEFAULT_TARGETS  # tespitinde operatöre sorulacak sınıflar
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.view_width_m) and self.view_width_m >= MIN_VIEW_WIDTH_M):
@@ -63,6 +71,14 @@ class ScanArea:
             raise ScanFileError(
                 f"sapma_payi_m ({margin:g}) görüş genişliğine göre çok büyük: gorus_genisligi_m "
                 f"- 2 x sapma_payi_m en az {MIN_VIEW_WIDTH_M:g} olmalı"
+            )
+        if not self.targets or len(set(self.targets)) != len(self.targets):
+            raise ScanFileError("aranan boş olmayan ve tekrarsız bir sınıf listesi olmalı")
+        unknown = [name for name in self.targets if name not in KNOWN_CLASSES]
+        if unknown:
+            raise ScanFileError(
+                f"aranan içinde bilinmeyen sınıf: {', '.join(unknown)} "
+                f"(bilinenler: {', '.join(KNOWN_CLASSES)})"
             )
         _check_convex(self.corners)
 
@@ -150,6 +166,12 @@ class ScanSource:
     raw: dict[str, Any]
     polygon: tuple[LatLon, ...] | None = None
 
+    @property
+    def targets(self) -> tuple[str, ...]:
+        """Aranan sınıflar (`load_source` okurken doğruladı)."""
+        value = self.raw.get("aranan")
+        return DEFAULT_TARGETS if value is None else tuple(value)
+
     def area(self, home: LatLon | None = None) -> ScanArea:
         if self.polygon is None:
             return parse_scan(self.raw)
@@ -192,7 +214,10 @@ def parse_scan(raw: Any) -> ScanArea:
     """Ayrıştırılmış YAML verisinden doğrulanmış `ScanArea` üretir."""
     if not isinstance(raw, dict):
         raise ScanFileError("görev dosyasının kökü anahtar-değer listesi olmalı")
-    known = {"irtifa_m", "gorus_genisligi_m", "ortusme", "aci_derece", "sapma_payi_m", "koseler"}
+    known = {
+        "irtifa_m", "gorus_genisligi_m", "ortusme", "aci_derece", "sapma_payi_m", "koseler",
+        "aranan",
+    }  # fmt: skip
     unknown = sorted(str(key) for key in set(raw) - known)
     if unknown:
         raise ScanFileError(f"bilinmeyen anahtar(lar): {', '.join(unknown)}")
@@ -208,6 +233,11 @@ def parse_scan(raw: Any) -> ScanArea:
     overlap = raw.get("ortusme")
     angle = raw.get("aci_derece")
     margin = raw.get("sapma_payi_m")
+    targets = raw.get("aranan")
+    if targets is not None and (
+        not isinstance(targets, list) or not all(isinstance(t, str) for t in targets)
+    ):
+        raise ScanFileError(f"aranan sınıf adlarından oluşan bir liste olmalı: {targets!r}")
     return ScanArea(
         corners=tuple((_number("koseler", n), _number("koseler", e)) for n, e in corners),
         view_width_m=_number("gorus_genisligi_m", raw["gorus_genisligi_m"]),
@@ -217,6 +247,7 @@ def parse_scan(raw: Any) -> ScanArea:
         edge_margin_m=(
             DEFAULT_EDGE_MARGIN_M if margin is None else _number("sapma_payi_m", margin)
         ),
+        targets=DEFAULT_TARGETS if targets is None else tuple(targets),
     )
 
 
