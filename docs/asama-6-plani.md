@@ -37,8 +37,17 @@ Gazebo konumlarıyla yapılan masa başı denemeden (10) fazla: yer hafızası b
 konumunu kullanıyor, kayıttaki kişiler bu uçuşun konumlarıyla eşleşmiyor; doğru/yanlış ayrımı bu
 denemede ölçülemez. **Adım 7 tamam.**
 
-Kalan, ayrı onayla: canlı uçtan uca deneme (Gazebo kamerası canlı SITL konumunu izler, görüntü
-işleme canlı işler). SITL testi olarak (`pytest -m sitl`) otomatikleştirilmedi; uçuşlar elle
+**Canlı uçtan uca deneme (07.12.2026, kullanıcı onayıyla):** SITL helikopteri `alanim` alanını
+tararken `tools/canli_kamera.py` konumu okuyup Gazebo kamerasını (WSL, ekran kartı) taşıdı ve
+kareleri `127.0.0.1:8090`'dan yayınladı (30 kare/sn sınırı); görüntü işleme yeni `--stream`
+kaynağıyla canlı işledi ve 5006'ya gönderdi. 10 soru: Gazebo'daki 8 insanın 8'i (helikopter
+konumu insana 2,7-4,4 m), 2'si büyük olasılıkla yanlış (%62 ve %53 güven, en yakın insan 9,6 ve
+15 m). Görev indi (360 sn); uçuşta görüntü durumu hep `ok`. Sorular cevaplanmadı: tuşlara basan
+sürücü betik açılışta kendi hatası yüzünden çöktü (görev etkilenmedi); cevap tuşları üçüncü
+uçuşta ayrıca sınanmıştı.
+Bulunan ve düzeltilen: köprü GPS oturmadan gelen 0,0 konumunu kalkış noktası sanıyordu; ekran
+kartıyla çizim 90 kare/sn veriyor, ardışık kareler neredeyse aynı olduğundan donma denetimini
+yanıltmasın diye 30 kare/sn sınırı kondu. SITL testi olarak (`pytest -m sitl`) otomatikleştirilmedi; uçuşlar elle
 başlatıldı.
 
 ## Amaç

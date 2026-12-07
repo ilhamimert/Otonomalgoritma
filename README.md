@@ -307,6 +307,29 @@ simülasyon) belirli anlarda sahte insan, ayrıca bayat, donmuş ve başka oturu
 
 Simülatör sonuçları (05.12.2026, `gorevler\alanim.yaml`): [docs/asama-6-plani.md](docs/asama-6-plani.md).
 
+### Canlı uçtan uca deneme (yalnız simülasyon)
+
+Simülatördeki helikopter tararken Gazebo kamerası her an onun konumundan aşağı bakar; görüntü
+işleme bu canlı görüntüyü işler, görev yazılımı tespitleri sorar. Köprü:
+[tools/canli_kamera.py](tools/canli_kamera.py) simülatörden konumu yalnız okur (`127.0.0.1:5763`,
+yalnız simülatör), kameranın gördüğünü `http://127.0.0.1:8090/kamera.mjpg` adresinden yayınlar
+(en çok 30 kare/sn). Bu sırada Mission Planner 5763'e bağlanamaz.
+
+```powershell
+.\sitl\baslat.ps1                                              # 1. terminal
+.\.venv\Scripts\python.exe tools\sanal_kumanda.py --hazirla    # 2. terminal: pilot
+.\.venv\Scripts\python.exe tools\canli_kamera.py               # 3. terminal: "İlk kare yayında"yı bekle
+# 4. terminal, görüntü işleme deposunda:
+.\.venv\Scripts\python.exe -m suyla_vision --stream http://127.0.0.1:8090/kamera.mjpg
+# 5. terminal:
+.\.venv\Scripts\python.exe -m suyla_autonomy --adres tcp:127.0.0.1:5762 --tarama gorevler\alanim.yaml
+```
+
+Sonuç (07.12.2026, bir uçuş): Gazebo sahnesindeki 8 insanın **8'i** soruldu, 2 soru büyük olasılıkla
+yanlış (güven %62 ve %53; en yakın insan 9,6 ve 15 m uzakta). Görev müdahalesiz bitti (360 sn).
+Uçuş boyunca görüntü işlemenin durumu `ok` kaldı. Sahne sentetiktir (iki insan modeli, düz zemin,
+parazit yok); gerçek başarıyı göstermez.
+
 ## Kamera açısı hesabı
 
 [tools/kamera_acisi.py](tools/kamera_acisi.py) lens, irtifa ve eğime göre bir insanın görüntüde kaç

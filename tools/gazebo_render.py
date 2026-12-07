@@ -2,6 +2,10 @@
 
 `tools/gazebo_sahne.py video` tarafından çağrılır. Her satır için ham RGB kareyi standart çıktıya
 yazar; bütün iletiler standart hataya gider. Yalnız yereldeki Gazebo ile konuşur.
+
+Canlı mod (`tools/canli_kamera.py`): poz dosyası yerine `-` verilir. Pozlar standart girişten
+satır satır gelir (`kuzey dogu irtifa yon`), her satırın karesi hemen yazılıp gönderilir; giriş
+kapanınca program biter.
 """
 
 # Gazebo'nun Python bağlantıları yalnız WSL'deki sistem Python'unda bulunur.
@@ -74,14 +78,31 @@ def pose_message(north: float, east: float, altitude: float, yaw_deg: float) -> 
     return message
 
 
+def csv_poses(path: str):
+    with open(path, newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    say(f"{len(rows)} poz")
+    for row in rows:
+        yield tuple(float(row[k]) for k in ("kuzey_m", "dogu_m", "irtifa_m", "yon_derece"))
+
+
+def stdin_poses():
+    for line in sys.stdin:
+        parts = line.split()
+        if len(parts) != 4:
+            say(f"bozuk poz satırı atlandı: {line.strip()!r}")
+            continue
+        yield tuple(float(v) for v in parts)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("world")
     parser.add_argument("poses")
     parser.add_argument("--step-ms", type=float, default=10.0)
     args = parser.parse_args()
-    with open(args.poses, newline="", encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle))
+    live = args.poses == "-"
+    poses = stdin_poses() if live else csv_poses(args.poses)
     server = subprocess.Popen(
         ["gz", "sim", "-s", "-v", "1", args.world],
         stdout=sys.stderr,
@@ -102,26 +123,23 @@ def main() -> int:
                 raise RuntimeError("Gazebo açılmadı")
         sim_time = STEPS_PER_FRAME * args.step_ms / 1000
         camera.after(0.0, 300.0)  # ilk görüntü: modeller ve doku yüklenir
+        say("hazır")
         out = sys.stdout.buffer
-        for number, row in enumerate(rows):
-            call(
-                node,
-                "/world/suyla/set_pose",
-                pose_message(
-                    float(row["kuzey_m"]),
-                    float(row["dogu_m"]),
-                    float(row["irtifa_m"]),
-                    float(row["yon_derece"]),
-                ),
-                Pose,
-            )
+        for number, (north, east, altitude, yaw) in enumerate(poses):
+            call(node, "/world/suyla/set_pose", pose_message(north, east, altitude, yaw), Pose)
             call(node, "/world/suyla/control", control, WorldControl)
             sim_time += STEPS_PER_FRAME * args.step_ms / 1000
             stamp, data = camera.after(sim_time, IMAGE_TIMEOUT_S)
             sim_time = max(sim_time, stamp)
-            out.write(data)
+            try:
+                out.write(data)
+                if live:
+                    out.flush()  # köprü bir sonraki pozu ancak bu kare gelince gönderir
+            except BrokenPipeError:
+                say("çıktı kapandı")
+                break
             if number % 200 == 0:
-                say(f"kare {number}/{len(rows)}")
+                say(f"kare {number}")
         out.flush()
     finally:
         # gz sim düzgün kapanırken çöküyor (04.12.2026'da görüldü): süreç grubu öldürülür.

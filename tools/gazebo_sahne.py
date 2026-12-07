@@ -161,6 +161,20 @@ def wsl_path(path: Path) -> str:
     return f"/mnt/{drive}" + resolved.as_posix()[len(resolved.drive) :]
 
 
+def render_command(poses: str, software: bool) -> str:
+    """WSL'de çiziciyi başlatan bash komutu; `poses` WSL yolu ya da canlı mod için `-`."""
+    driver = "llvmpipe" if software else "d3d12"
+    renderer = wsl_path(Path(__file__).with_name("gazebo_render.py"))
+    target = "-" if poses == "-" else f"'{poses}'"
+    return (
+        f"export GALLIUM_DRIVER={driver} MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA "
+        f"LIBGL_ALWAYS_SOFTWARE={int(software)} "
+        f"GZ_SIM_RESOURCE_PATH='{wsl_path(MODELS)}' GZ_PARTITION=suyla; "
+        f"cd '{wsl_path(SCENE)}' && exec python3 '{renderer}' "
+        f"'{wsl_path(SCENE / 'dunya.sdf')}' {target} --step-ms {STEP_MS}"
+    )
+
+
 def select_rows(rows: Sequence[dict[str, str]], every: int, limit: int) -> list[dict[str, str]]:
     chosen = list(rows[::every])
     return chosen[:limit] if limit else chosen
@@ -181,15 +195,7 @@ def video(args: argparse.Namespace) -> int:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows([{**row, "kare": str(i)} for i, row in enumerate(rows)])
-    driver = "llvmpipe" if args.yazilim else "d3d12"
-    renderer = wsl_path(Path(__file__).with_name("gazebo_render.py"))
-    command = (
-        f"export GALLIUM_DRIVER={driver} MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA "
-        f"LIBGL_ALWAYS_SOFTWARE={int(args.yazilim)} "
-        f"GZ_SIM_RESOURCE_PATH='{wsl_path(MODELS)}' GZ_PARTITION=suyla; "
-        f"cd '{wsl_path(SCENE)}' && exec python3 '{renderer}' "
-        f"'{wsl_path(SCENE / 'dunya.sdf')}' '{wsl_path(chosen)}' --step-ms {STEP_MS}"
-    )
+    command = render_command(wsl_path(chosen), args.yazilim)
     fps = args.fps / args.her
     out = cv2.VideoWriter(
         str(args.cikti), cv2.VideoWriter.fourcc(*"mp4v"), fps, (WIDTH_PX, HEIGHT_PX)
