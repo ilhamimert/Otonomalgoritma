@@ -31,6 +31,7 @@ from pathlib import Path
 
 from suyla_autonomy.config import AppConfig, ConfigError, load_config
 from suyla_autonomy.detection_filter import DetectionFilter
+from suyla_autonomy.gps_loss import GpsLossPolicy
 from suyla_autonomy.link import Link, LinkState, MavTransport, TransportFactory
 from suyla_autonomy.mission import (
     Mission,
@@ -52,6 +53,7 @@ from suyla_autonomy.safety import (
     unverified_params,
 )
 from suyla_autonomy.scan_file import ScanArea, ScanFileError, ScanSource, load_source
+from suyla_autonomy.scan_replan import ScanReplanner
 from suyla_autonomy.vehicle import Position, Snapshot, VehicleState
 from suyla_autonomy.vision_link import VisionLink, VisionReceiver, open_socket
 
@@ -114,6 +116,7 @@ def run(
     exit_when_done: bool = False,
     prepare: Prepare | None = None,
     desk: OperatorDesk | None = None,
+    gps_loss: GpsLossPolicy | None = None,
 ) -> int:
     """`seconds` kadar (0: durdurulana kadar) bağlantıyı yürütür ve durumu yazar.
 
@@ -165,6 +168,8 @@ def run(
                 # denetimleri her turda çalışmalıdır.
                 if mission is not None and (params_ok or mission.phase is not Phase.WAITING):
                     mission.step(snapshot, now)
+                if gps_loss is not None and mission is not None and not mission.finished:
+                    gps_loss.step(mission, snapshot, now)
                 if desk is not None and mission is not None:
                     if mission.finished:
                         desk.finish(now)
@@ -214,19 +219,31 @@ def _report_params(expected: Mapping[str, float], actual: Mapping[str, float]) -
     return False
 
 
-def scan_route(area: ScanArea, name: str, config: AppConfig) -> Route:
+def scan_route(
+    area: ScanArea, name: str, config: AppConfig, replanner: ScanReplanner | None = None
+) -> Route:
+    if replanner is not None:
+        return replanner.route(area)
     route = plan_scan(area).to_route(name)
-    return replace(route, arrival_radius_m=config.mission.scan_arrival_radius_m)
+    return replace(
+        route,
+        arrival_radius_m=config.mission.scan_arrival_radius_m,
+        speed_m_s=config.mission.scan_speed_m_s,
+    )
 
 
 def map_scan(
-    source: ScanSource, name: str, config: AppConfig, expected: Mapping[str, float]
+    source: ScanSource,
+    name: str,
+    config: AppConfig,
+    expected: Mapping[str, float],
+    replanner: ScanReplanner | None = None,
 ) -> Prepare:
     """Haritadan çizilen alan: rota kalkış noktası bilinince çıkarılır ve sınırlarla denetlenir."""
 
     def prepare(home: Position) -> Route:
         try:
-            route = scan_route(source.area((home.lat, home.lon)), name, config)
+            route = scan_route(source.area((home.lat, home.lon)), name, config, replanner)
         except ScanFileError as exc:
             raise PlanError(str(exc)) from exc
         problems = check_plan(route, config.mission, config.safety, fence_radius_limit(expected))
@@ -316,17 +333,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         route = None
         prepare = None
         targets: tuple[str, ...] = ()
+        replanner: ScanReplanner | None = None
         if args.gorev is not None:
             route = get_route(args.gorev)
         elif args.tarama is not None:
             source = load_source(args.tarama)
             targets = source.targets
             name = args.tarama.stem
+            replanner = ScanReplanner(name, config)
             if source.polygon is None:
-                route = scan_route(source.area(), name, config)
+                route = scan_route(source.area(), name, config, replanner)
             else:  # rota kalkış noktası bilinince çıkar; şimdilik boş yer tutucu
                 route = Route(name, "haritadan çizilen alanı tarama", ())
-                prepare = map_scan(source, name, config, expected)
+                prepare = map_scan(source, name, config, expected, replanner)
         elif args.bitince_cik:
             raise ConfigError("--bitince-cik yalnız --gorev ya da --tarama ile kullanılır")
         if route is not None and prepare is None:
@@ -355,6 +374,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         exit_when_done=args.bitince_cik,
         prepare=prepare,
         desk=desk,
+        gps_loss=None if replanner is None else GpsLossPolicy(config.gps_loss, replanner),
     )
 
 

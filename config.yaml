@@ -27,7 +27,8 @@ mission:                        # yalnız --gorev ile kullanılır (Aşama 4)
   takeoff_altitude_m: 10.0
   takeoff_tolerance_m: 1.0      # bu kadar altına çıkınca kalkış bitmiş sayılır
   arrival_radius_m: 2.0         # hedefe bu yatay uzaklıkta varılmış sayılır
-  scan_arrival_radius_m: 1.0    # yalnız --tarama noktaları: şerit uçları kesilmesin
+  scan_arrival_radius_m: 3.0    # --tarama: noktaya bu kadar kala sonrakine geçilir (uçta durmadan döner)
+  scan_speed_m_s: 4.0           # --tarama şeritlerinde hız (pil için); 4,5'te dönüşte 5 m/sn aşıldı
   altitude_tolerance_m: 1.0
   speed_m_s: 3.0                # safety.max_speed_m_s'i aşamaz
   hold_s: 5.0                   # her noktada bekleme
@@ -54,6 +55,11 @@ operator:                       # tespit soruları (Aşama 6); helikopter soru i
   question_interval_s: 5.0      # iki soru arasında en az
   max_questions: 30             # görev başına; sonrası yalnız kaydedilir
   answer_timeout_s: 60.0        # cevaplanmayan soru "cevapsız" diye kaydedilip geçilir
+
+gps_loss:                       # GPS kaybında (Aşama 7): kaynağı kart üstü Lua betiği akışa geçirir
+  altitude_m: 6.0               # alçalınan irtifa (lidar menzili); kalan alan buna göre yeniden planlanır
+  confirm_s: 2.0                # 3B GPS bu kadar yoksa kayıp sayılır
+  max_s: 420.0                  # GPS'siz en fazla süre; dolunca iniş. SITL 08.12: 414 sn'de sapma en çok 2,8 m
 
 logging:
   level: INFO                  # DEBUG | INFO | WARNING | ERROR

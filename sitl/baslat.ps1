@@ -6,11 +6,12 @@
 #   .\sitl\baslat.ps1          # önceki simülasyon ayarlarıyla sürer (calisma\eeprom.bin)
 #   .\sitl\baslat.ps1 -Yeni    # simüle edilen kartın ayarlarını sıfırlar
 #   .\sitl\baslat.ps1 -Guvenliksiz      # güvenlik ayarlarını yüklemeden (yalnız karşılaştırma için)
+#   .\sitl\baslat.ps1 -Akis             # ayrıca optik akış ve lidar (Aşama 7, sitl-akis.parm)
 #
 # Varsayılan olarak güvenlik ayarları (suyla-guvenlik.parm) ve 2S batarya (sitl-2s.parm) yüklenir.
 # Ayar dosyası değişince -Yeni verin: simüle kartta kayıtlı eski değerler dosyadakileri gölgeler.
 
-param([switch]$Yeni, [switch]$Guvenliksiz)
+param([switch]$Yeni, [switch]$Guvenliksiz, [switch]$Akis)
 
 $ErrorActionPreference = "Stop"
 $bin = Join-Path $PSScriptRoot "ardupilot-bin"
@@ -26,6 +27,7 @@ if ($Yeni) { Remove-Item (Join-Path $work "eeprom.bin") -ErrorAction SilentlyCon
 
 $defaults = "$bin\copter-heli.parm"
 if (-not $Guvenliksiz) { $defaults += ",$PSScriptRoot\suyla-guvenlik.parm,$PSScriptRoot\sitl-2s.parm" }
+if ($Akis) { $defaults += ",$PSScriptRoot\sitl-akis.parm" }
 $arguments = "-M heli --home $home_ --defaults `"$defaults`" -I0"
 # Windows ".elf" uzantısını program saymaz ("bununla ne açayım" diye sorar), bu yüzden dosya
 # doğrudan (kabuk ilişkilendirmesi olmadan) çalıştırılır. ".exe" kopyası oluşturulmaz: antivirüs

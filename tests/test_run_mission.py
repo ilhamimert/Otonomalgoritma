@@ -220,7 +220,7 @@ def test_map_area_is_planned_at_takeoff_and_rejected_if_too_far() -> None:
 
     route = prepare(Position(-35.363261, 149.165230, 0.0))
 
-    assert route.arrival_radius_m == 1.0 and len(route.waypoints) > 4
+    assert (route.arrival_radius_m, route.speed_m_s) == (3.0, 4.0) and len(route.waypoints) > 4
     with pytest.raises(PlanError, match="uzakta"):
         prepare(Position(-35.3650, 149.165230, 0.0))  # ~190 m güneyden kalkış
 

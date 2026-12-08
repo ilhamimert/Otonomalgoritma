@@ -9,7 +9,7 @@ import pytest
 
 from suyla_autonomy.config import MissionConfig, SafetyConfig
 from suyla_autonomy.mission import check_plan
-from suyla_autonomy.planner import ScanPlan, longest_edge_angle, plan_scan
+from suyla_autonomy.planner import ScanPlan, longest_edge_angle, plan_remaining, plan_scan
 from suyla_autonomy.scan_file import Point, ScanArea
 
 RECTANGLE: tuple[Point, ...] = ((10, -30), (10, 30), (50, 30), (50, -30))
@@ -144,3 +144,77 @@ def test_without_margin_the_outer_strips_sit_half_a_view_from_the_edge() -> None
     plan = assert_good(ScanArea(RECTANGLE, view_width_m=10, edge_margin_m=0))
 
     assert plan.strip_count == 5 and plan.points[0][0] == pytest.approx(15)
+
+
+# --- GPS kaybında kalan alan (Aşama 7) -----------------------------------------------------------
+
+
+def _segment_distance(
+    q: tuple[float, float], a: tuple[float, float], b: tuple[float, float]
+) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = dx * dx + dy * dy
+    t = (
+        0.0
+        if length == 0
+        else max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / length))
+    )
+    return math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy)
+
+
+def _inside(q: tuple[float, float], corners: tuple[tuple[float, float], ...]) -> bool:
+    hit = False
+    for (n1, e1), (n2, e2) in zip(corners, corners[1:] + corners[:1], strict=True):
+        if (e1 > q[1]) != (e2 > q[1]) and q[0] < n1 + (n2 - n1) * (q[1] - e1) / (e2 - e1):
+            hit = not hit
+    return hit
+
+
+@pytest.mark.parametrize("corners", [RECTANGLE, TRIANGLE])
+@pytest.mark.parametrize("strip", [1, 2, 4])
+def test_flown_strips_and_the_replanned_rest_see_the_whole_area(
+    corners: tuple[tuple[float, float], ...], strip: int
+) -> None:
+    area = ScanArea(corners, view_width_m=10)
+    plan = plan_scan(area)
+    target = 2 * strip + 1  # bu şeridin ikinci ucuna gidiliyor
+    here = plan.points[target - 1]
+
+    rest = plan_remaining(area, plan, target, altitude_m=6, view_width_m=6, start=here)
+
+    assert rest is not None and rest.altitude_m == 6 and rest.spacing_m < plan.spacing_m
+    flown = list(plan.points[: target - 1])  # yeniden taranan şerit sayılmaz
+    old, new = area.view_width_m / 2 - area.edge_margin_m, 6 / 2 - area.edge_margin_m
+    ns, es = [c[0] for c in corners], [c[1] for c in corners]
+    for i in range(41):
+        for j in range(41):
+            q = (min(ns) + (max(ns) - min(ns)) * i / 40, min(es) + (max(es) - min(es)) * j / 40)
+            if not _inside(q, corners):
+                continue
+            seen_before = any(
+                _segment_distance(q, a, b) <= old + 1e-6
+                for a, b in zip(flown, flown[1:], strict=False)
+            )
+            seen_after = any(
+                _segment_distance(q, a, b) <= new + 1e-6
+                for a, b in zip(rest.points, rest.points[1:], strict=False)
+            )
+            assert seen_before or seen_after, f"görülmeyen nokta {q}"
+
+
+def test_nothing_is_replanned_during_the_perimeter_lap_or_after_the_strips() -> None:
+    area = ScanArea(TRIANGLE, view_width_m=10)
+    plan = plan_scan(area)
+    assert plan.perimeter_lap
+
+    assert plan_remaining(area, plan, 2 * plan.strip_count, 6, 6, plan.points[-1]) is None
+
+
+def test_start_point_decides_which_end_is_flown_first() -> None:
+    area = ScanArea(RECTANGLE, view_width_m=10)
+    from_home = plan_scan(area)
+    far_corner = max(RECTANGLE, key=lambda c: math.dist(c, (0.0, 0.0)))
+
+    from_far = plan_scan(area, far_corner)
+
+    assert math.dist(far_corner, from_far.points[0]) < math.dist(far_corner, from_home.points[0])

@@ -40,7 +40,7 @@ GRID_M = 10.0
 
 
 def estimate_duration_s(plan: ScanPlan, mission: MissionConfig) -> float:
-    return plan.length_m / mission.speed_m_s + OVERHEAD_S
+    return plan.length_m / mission.scan_speed_m_s + OVERHEAD_S
 
 
 def summary_lines(plan: ScanPlan, area: ScanArea, mission: MissionConfig) -> list[str]:
@@ -49,7 +49,8 @@ def summary_lines(plan: ScanPlan, area: ScanArea, mission: MissionConfig) -> lis
     return [
         f"{plan.strip_count} şerit, aralık {plan.spacing_m:.1f} m, "
         f"yön {plan.angle_deg:.0f}°, {lap}",
-        f"İrtifa {plan.altitude_m:g} m, hız {mission.speed_m_s:g} m/sn, yol {plan.length_m:.0f} m",
+        f"İrtifa {plan.altitude_m:g} m, hız {mission.scan_speed_m_s:g} m/sn, "
+        f"yol {plan.length_m:.0f} m",
         f"Tahmini süre {minutes} dk {seconds} sn (simülatör verisinden; batarya hesaba katılmadı)",
         f"Yeşil alan: çapı {area.view_width_m:g} m görüş VARSAYIMI (kamerayla ölçülmedi)",
     ]

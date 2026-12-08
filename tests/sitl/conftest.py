@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -38,22 +39,41 @@ def _port_free(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) != 0
 
 
-@pytest.fixture
-def simulator(tmp_path: Path) -> Iterator[None]:
+def _start_simulator(tmp_path: Path, flow: bool) -> subprocess.Popen[bytes]:
+    """Temiz simülatör; `flow` ise optik akış, lidar ve kart üstü Lua betiği de (Aşama 7)."""
     elf = BIN / "ArduHeli.elf"
     if not elf.is_file():
         pytest.skip("Simülatör yok: sitl\\indir.ps1")
     if not _port_free(5760):
         pytest.fail("5760 portu dolu: açık simülatörü kapatın")
-    defaults = ",".join(
-        str(p) for p in (BIN / "copter-heli.parm", SAFETY_FILE, ROOT / "sitl" / "sitl-2s.parm")
-    )
-    process = subprocess.Popen(
-        [str(elf), "-M", "heli", "--home", HOME, "--defaults", defaults, "-I0"],
+    files = [BIN / "copter-heli.parm", SAFETY_FILE, ROOT / "sitl" / "sitl-2s.parm"]
+    if flow:
+        files.append(ROOT / "sitl" / "sitl-akis.parm")
+        scripts = tmp_path / "scripts"
+        scripts.mkdir()
+        for script in (ROOT / "lua").glob("*.lua"):
+            shutil.copy(script, scripts / script.name)
+    return subprocess.Popen(
+        [str(elf), "-M", "heli", "--home", HOME, "--defaults", ",".join(map(str, files)), "-I0"],
         cwd=tmp_path,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+@pytest.fixture
+def simulator(tmp_path: Path) -> Iterator[None]:
+    process = _start_simulator(tmp_path, flow=False)
+    try:
+        yield
+    finally:
+        process.kill()
+        process.wait()
+
+
+@pytest.fixture
+def flow_simulator(tmp_path: Path) -> Iterator[None]:
+    process = _start_simulator(tmp_path, flow=True)
     try:
         yield
     finally:
@@ -75,6 +95,16 @@ def _connect() -> sk.MavLink:
 @pytest.fixture
 def pilot(simulator: None) -> tuple[sk.VirtualTransmitter, float]:
     """(sanal kumanda, rotor hızlanma süresi). Güvenlik ayarlarının yüklendiğini denetler."""
+    return _pilot()
+
+
+@pytest.fixture
+def flow_pilot(flow_simulator: None) -> tuple[sk.VirtualTransmitter, float]:
+    """Akışlı simülatörde (Aşama 7) sanal kumanda; güvenlik ayarları da denetlenir."""
+    return _pilot()
+
+
+def _pilot() -> tuple[sk.VirtualTransmitter, float]:
     link = _connect()
     tx = sk.VirtualTransmitter(link)
     tx.verify_simulator()

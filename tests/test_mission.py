@@ -679,3 +679,41 @@ def test_revisit_that_cannot_be_reached_lands_like_any_other_leg() -> None:
     bench.run(30)
 
     assert bench.mission.phase in (Phase.ABORTING, Phase.ABORTED)
+
+
+# --- tarama hızı (pil, 08.12) --------------------------------------------------------------------
+
+
+def test_scan_legs_use_the_route_speed_and_the_way_home_uses_the_normal_speed() -> None:
+    route = replace(scan_route(3.0), speed_m_s=4.5)
+    bench = Bench(route)
+    bench.run(900)
+
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+    speeds = [c.speed_m_s for c in bench.heli.sent if isinstance(c, ChangeSpeed)]
+    assert speeds[: len(route.waypoints)] == [4.5] * len(route.waypoints)
+    assert speeds[-1] == 3.0  # eve dönüş
+
+
+def test_route_faster_than_the_safety_limit_is_rejected() -> None:
+    route = replace(scan_route(3.0), speed_m_s=5.5)
+
+    problems = check_plan(route, FAST, SafetyConfig(), MAX_RADIUS_M)
+
+    assert any("rota hızı" in p for p in problems)
+
+
+def test_scan_settings_have_pilot_friendly_defaults() -> None:
+    config = parse_config({}).mission
+    assert (config.scan_speed_m_s, config.scan_arrival_radius_m) == (4.0, 3.0)
+    with pytest.raises(ConfigError, match="scan_speed_m_s"):
+        parse_config({"mission": {"scan_speed_m_s": 0}})
+
+
+def test_route_can_return_home_at_its_own_altitude() -> None:
+    bench = Bench(replace(scan_route(3.0), return_altitude_m=6.0))
+    bench.run(900)
+
+    assert bench.mission.outcome is not None and bench.mission.outcome.success
+    home_leg = legs(bench.heli.sent)[-1]
+    assert (home_leg.lat, home_leg.lon, home_leg.altitude_m) == (HOME.lat, HOME.lon, 6.0)

@@ -24,8 +24,8 @@ def run(mission: Path, output: Path) -> int:
 def test_duration_is_path_over_speed_plus_overhead() -> None:
     plan = plan_scan(load_scan(EXAMPLE))
 
-    assert estimate_duration_s(plan, MissionConfig(speed_m_s=3.0)) == pytest.approx(
-        plan.length_m / 3 + 45
+    assert estimate_duration_s(plan, MissionConfig(scan_speed_m_s=4.5)) == pytest.approx(
+        plan.length_m / 4.5 + 45
     )
 
 

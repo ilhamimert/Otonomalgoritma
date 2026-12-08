@@ -330,6 +330,37 @@ yanlış (güven %62 ve %53; en yakın insan 9,6 ve 15 m uzakta). Görev müdaha
 Uçuş boyunca görüntü işlemenin durumu `ok` kaldı. Sahne sentetiktir (iki insan modeli, düz zemin,
 parazit yok); gerçek başarıyı göstermez.
 
+## Aşama 7: GPS'siz uçuş (yalnız simülatörde)
+
+Helikopterde aşağı bakan optik akış + lidar (MTF-01P) var. GPS bozulunca **kart üstündeki Lua
+betiği** ([lua/kaynak_gecisi.lua](lua/kaynak_gecisi.lua)) konum kaynağını 1 sn içinde akışa,
+GPS 10 sn iyi kalınca geri GPS'e geçirir; yer bağlantısı kopsa da çalışır. Betik yalnız kaynak
+seçer ve mesaj yazar; servo, motor, mod ya da iniş kararı yoktur.
+
+Taramada GPS kesilirse görev yazılımı **kendisi karar verir** ([gps_loss.py](src/suyla_autonomy/gps_loss.py)):
+bulunduğu yerde `gps_loss.altitude_m`'ye (6 m, lidar menzili) iner, **kalan alanı** görüş genişliği
+irtifayla küçülterek sık şeritlerle yeniden planlar ([planner.py](src/suyla_autonomy/planner.py)
+`plan_remaining`), tarar ve eve de 6 m'de dönüp iner. GPS'siz `gps_loss.max_s` (420 sn) dolarsa iner.
+Güvenlik kapısı havada GPS yerine EKF'nin göreli konumunu kabul eder; kalkış yine 3B GPS ister.
+ArduPilot'un EKF failsafe'i (LAND) her durumda geçerlidir.
+
+```powershell
+.\sitl\baslat.ps1 -Akis       # simülasyon akış sensörü, lidar ve Lua betiği (sitl-akis.parm)
+.\.venv\Scripts\python.exe tools\akis_olc.py --saniye 120   # tahmin ile gerçek konum farkı
+.\.venv\Scripts\python.exe -m pytest -m sitl tests\sitl\test_gpssiz.py
+```
+
+Simülatör sonuçları (08.12.2026): 5 m'de 60 sn GPS'siz bekleme 0,45 m sapma; 20 m kare 3,2 m;
+**10 m'de lidar menzil dışı (`RNGFND1_MAX 7`), EKF failsafe iniyor.** Kullanıcının alanında
+taramanın ortasında GPS kesildi: 6 m'ye inildi, kalan 16 şerit GPS'siz tarandı, eve dönülüp inildi
+(414 sn GPS'siz, sapma en çok 2,8 m). Simülasyondaki akış ve zemin idealdir; gerçek sapma daha büyük
+olur. Gerçek MTF-01P ayarları ve menzili (satıcıya göre güneşte ~8 m) doğrulanmadı.
+
+Tarama hızı ve dönüş (pil, 08.12): şeritte 4,0 m/sn, uca 3 m kala dönüş (`mission.scan_speed_m_s`,
+`scan_arrival_radius_m`). Kullanıcının alanında havada 326 -> 256 sn, simülatör akım modeliyle
+3437 -> 2868 mAh, kapsama %100, taşma en çok 0,87 m. 4,5 m/sn denendi: dönüşlerde gerçek hız
+5,48 m/sn'ye çıktı (sınır 5), bu yüzden 4,0; 4,0'da en yüksek 5,0 m/sn (sınırda).
+
 ## Kamera açısı hesabı
 
 [tools/kamera_acisi.py](tools/kamera_acisi.py) lens, irtifa ve eğime göre bir insanın görüntüde kaç

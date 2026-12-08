@@ -1,4 +1,4 @@
-"""Görevde gerçek yer hızı: istenen hız (3 m/sn) aşılmamalı, güvenlik sınırı geçilmemeli.
+"""Taramada gerçek yer hızı: istenen tarama hızı aşılmamalı, güvenlik sınırı geçilmemeli.
 
 Güvenlik kapısı yalnız **gönderilen** hız değerini denetler; bu test aracın gerçekten ne kadar
 hızlı gittiğini konumundan ölçer. Uzun bacaklı bir rota gerekir: kısa bacakta araç hızlanamaz.
@@ -65,14 +65,15 @@ def test_scan_flies_at_the_requested_speed(pilot: Pilot, mission: Mission, recor
         {
             "bitti": finished,
             "cikis_kodu": process.returncode,
-            "istenen_m_s": CONFIG.mission.speed_m_s,
+            "istenen_m_s": CONFIG.mission.scan_speed_m_s,
             "en_yuksek_m_s": round(top, 2),
             "ust_ceyrek_m_s": round(typical, 2),
         },
     )
     text = log.read_text(encoding="utf-8", errors="replace")
     assert finished and process.returncode == 0, text[-3000:]
-    assert top <= CONFIG.mission.speed_m_s + PEAK_MARGIN_M_S, f"en yüksek hız {top:.2f} m/sn"
+    assert top <= CONFIG.mission.scan_speed_m_s + PEAK_MARGIN_M_S, f"en yüksek hız {top:.2f} m/sn"
     assert top <= CONFIG.safety.max_speed_m_s
-    assert typical <= CONFIG.mission.speed_m_s + CRUISE_MARGIN_M_S, f"sürekli hız {typical:.2f}"
+    limit = CONFIG.mission.scan_speed_m_s + CRUISE_MARGIN_M_S
+    assert typical <= limit, f"sürekli hız {typical:.2f}"
     assert typical >= MIN_CRUISE_M_S, f"araç beklenenden yavaş: {typical:.2f} m/sn"

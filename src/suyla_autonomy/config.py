@@ -131,7 +131,12 @@ class MissionConfig:
     takeoff_altitude_m: float = 10.0
     takeoff_tolerance_m: float = 1.0
     arrival_radius_m: float = 2.0  # hedefe bu yatay uzaklıkta varılmış sayılır
-    scan_arrival_radius_m: float = 1.0  # tarama noktaları: şerit uçları kesilmesin
+    # Tarama noktalarına bu kadar kala sonrakine geçilir: helikopter uçta durmadan döner. Kamera
+    # uçuş yönünde de gördüğü için şerit sonu yine görülür (Aşama 5 varsayımı: 10 m'de 5 m ileri).
+    scan_arrival_radius_m: float = 3.0
+    # Yalnız tarama şeritleri; pil için (kullanıcı kararı 08.12: 4,5). 4,5'te dönüşlerde gerçek hız
+    # 5,48 m/sn'ye çıktı (güvenlik sınırı 5), bu yüzden 4,0.
+    scan_speed_m_s: float = 4.0
     altitude_tolerance_m: float = 1.0
     speed_m_s: float = 3.0
     hold_s: float = 5.0  # her noktada bekleme
@@ -155,6 +160,7 @@ class MissionConfig:
             takeoff_tolerance_m=self.takeoff_tolerance_m,
             arrival_radius_m=self.arrival_radius_m,
             scan_arrival_radius_m=self.scan_arrival_radius_m,
+            scan_speed_m_s=self.scan_speed_m_s,
             altitude_tolerance_m=self.altitude_tolerance_m,
             speed_m_s=self.speed_m_s,
             command_retry_s=self.command_retry_s,
@@ -203,6 +209,24 @@ class VisionConfig:
 
 
 @dataclass(frozen=True)
+class GpsLossConfig:
+    """GPS kaybında görevin kendi kararı (Aşama 7). Kaynak geçişini kart üstü Lua betiği yapar."""
+
+    altitude_m: float = 6.0  # lidar menzilinde kalmak için alçalınan irtifa
+    confirm_s: float = 2.0  # 3B GPS bu kadar yoksa kayıp sayılır (Lua betiği 1 sn'de geçer)
+    # GPS'siz en fazla süre; dolunca iniş (konum hatası yolla birikir). SITL 08.12: kullanıcının
+    # alanında kalan 16 şerit ~380 sn sürdü, 414 sn'de sapma en çok 2,8 m. Gerçek zeminde artar.
+    max_s: float = 420.0
+
+    def __post_init__(self) -> None:
+        _positive(
+            "gps_loss", altitude_m=self.altitude_m, confirm_s=self.confirm_s, max_s=self.max_s
+        )
+        if self.confirm_s >= self.max_s:
+            raise ConfigError("gps_loss.confirm_s, gps_loss.max_s'den kısa olmalı")
+
+
+@dataclass(frozen=True)
 class OperatorConfig:
     """Operatöre tespit sorma (Aşama 6). Helikopter soru için durmaz."""
 
@@ -230,6 +254,7 @@ class AppConfig:
     mission: MissionConfig = field(default_factory=MissionConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     operator: OperatorConfig = field(default_factory=OperatorConfig)
+    gps_loss: GpsLossConfig = field(default_factory=GpsLossConfig)
 
 
 _Section = TypeVar(
@@ -242,6 +267,7 @@ _Section = TypeVar(
     MissionConfig,
     VisionConfig,
     OperatorConfig,
+    GpsLossConfig,
 )
 
 
@@ -285,6 +311,7 @@ def parse_config(raw: Any) -> AppConfig:
         mission=_build(MissionConfig, raw.get("mission"), "mission"),
         vision=_build(VisionConfig, raw.get("vision"), "vision"),
         operator=_build(OperatorConfig, raw.get("operator"), "operator"),
+        gps_loss=_build(GpsLossConfig, raw.get("gps_loss"), "gps_loss"),
     )
 
 

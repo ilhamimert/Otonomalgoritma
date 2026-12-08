@@ -17,10 +17,10 @@ adım 4-5).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from suyla_autonomy.routes import Route, Waypoint
-from suyla_autonomy.scan_file import Point, ScanArea
+from suyla_autonomy.scan_file import MIN_EDGE_M, Point, ScanArea, ScanFileError
 
 EPSILON_M = 1e-6
 
@@ -82,9 +82,9 @@ def _strip_centres(low: float, high: float, width: float, spacing: float) -> lis
     return [low + width / 2 + i * step for i in range(count)]
 
 
-def _path_length(points: list[Point]) -> float:
-    home = (0.0, 0.0)
-    path = [home, *points, home]
+def _path_length(points: list[Point], origin: Point = (0.0, 0.0)) -> float:
+    """`origin`den noktalara, oradan kalkış noktasına (0, 0) yatay yol."""
+    path = [origin, *points, (0.0, 0.0)]
     return sum(math.dist(a, b) for a, b in zip(path, path[1:], strict=False))
 
 
@@ -100,8 +100,8 @@ def _lap(corners: tuple[Point, ...], start: Point) -> list[Point]:
     return [point for point in ordered if math.dist(point, start) > EPSILON_M] + [start]
 
 
-def plan_scan(area: ScanArea) -> ScanPlan:
-    """Alanı kaplayan rotayı üretir; kalkışa göre en kısa başlangıç ucunu seçer."""
+def plan_scan(area: ScanArea, origin: Point = (0.0, 0.0)) -> ScanPlan:
+    """Alanı kaplayan rotayı üretir; `origin`e (varsayılan kalkış) göre en kısa ucu seçer."""
     angle = longest_edge_angle(area.corners) if area.angle_deg is None else area.angle_deg % 180.0
     cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
 
@@ -140,7 +140,9 @@ def plan_scan(area: ScanArea) -> ScanPlan:
                 points += _lap(area.corners, points[-1])
             candidates.append(points)
     # Ters yön aynı uzunluktadır: eşitlikte ilk noktası kalkışa yakın olan seçilir.
-    best = min(candidates, key=lambda c: (round(_path_length(c), 6), math.hypot(*c[0])))
+    best = min(
+        candidates, key=lambda c: (round(_path_length(c, origin), 6), math.dist(origin, c[0]))
+    )
 
     return ScanPlan(
         points=tuple(best),
@@ -151,3 +153,59 @@ def plan_scan(area: ScanArea) -> ScanPlan:
         perimeter_lap=need_lap,
         length_m=_path_length(best),
     )
+
+
+def plan_remaining(
+    area: ScanArea,
+    plan: ScanPlan,
+    target_index: int,
+    altitude_m: float,
+    view_width_m: float,
+    start: Point,
+) -> ScanPlan | None:
+    """Taramanın henüz görülmemiş kısmını yeni irtifa ve görüş genişliğiyle planlar (Aşama 7).
+
+    `target_index`, helikopterin o an gittiği rota noktasıdır. Üzerinde bulunulan şerit **yeniden**
+    taranır (ne kadarının görüldüğü bilinmez): kalan alan, o şeridin geriye bakan kenarından
+    itibaren, şeritlerin ilerlediği yöndeki kısımdır. Şerit yönü aynı kalır. Şeritler bitmiş ve
+    çevre turundaysa ya da kalan alan çok küçükse None döner.
+    """
+    strip_points = 2 * plan.strip_count
+    if target_index >= strip_points:
+        return None
+    cos, sin = math.cos(math.radians(plan.angle_deg)), math.sin(math.radians(plan.angle_deg))
+
+    def v_of(point: Point) -> float:
+        return -point[0] * sin + point[1] * cos
+
+    def local(point: Point) -> Point:
+        return point[0] * cos + point[1] * sin, v_of(point)
+
+    def world(u: float, v: float) -> Point:
+        return u * cos - v * sin, u * sin + v * cos
+
+    first, last = v_of(plan.points[0]), v_of(plan.points[strip_points - 1])
+    ahead = last >= first  # şeritler v'nin büyüdüğü yönde mi ilerliyor
+    current = v_of(plan.points[target_index - target_index % 2])
+    old_half = (area.view_width_m - 2 * area.edge_margin_m) / 2
+    cut = current - old_half if ahead else current + old_half
+    polygon = _clip([local(c) for c in area.corners], cut, keep_above=ahead)
+    corners: list[Point] = []
+    for point in (world(u, v) for u, v in polygon):
+        if not corners or math.dist(point, corners[-1]) >= MIN_EDGE_M:
+            corners.append(point)
+    if len(corners) > 1 and math.dist(corners[0], corners[-1]) < MIN_EDGE_M:
+        corners.pop()
+    if len(corners) < 3:
+        return None
+    try:
+        remaining = replace(
+            area,
+            corners=tuple(corners),
+            altitude_m=altitude_m,
+            view_width_m=view_width_m,
+            angle_deg=plan.angle_deg,
+        )
+    except ScanFileError:
+        return None  # kalan şerit çok ince (alan çok küçük ya da köşeler bozuk)
+    return plan_scan(remaining, start)

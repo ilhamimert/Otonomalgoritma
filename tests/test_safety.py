@@ -403,3 +403,53 @@ def test_board_only_setting_may_be_absent_but_not_wrong() -> None:
 
 def test_other_settings_may_never_be_absent() -> None:
     assert check_params({"FS_OPTIONS": 0}, {}) == ["FS_OPTIONS: okunamadı (beklenen 0)"]
+
+
+# --- GPS'siz sürüş (Aşama 7) ---------------------------------------------------------------------
+
+FLOW_FLAGS = 367  # SITL'de akışla görülen: göreli yatay konum var, mutlak yok
+GPS_FLAGS = 895
+
+
+@pytest.mark.parametrize("fix", [0, 1])
+def test_in_flight_target_is_allowed_on_relative_position_after_gps_loss(fix: int) -> None:
+    gate, _ = guided_gate(landed="havada")
+    no_gps = snap("GUIDED", gps=Gps(fix, 0), ekf_flags=FLOW_FLAGS)
+
+    assert gate.request(TARGET, no_gps).allowed
+    assert gate.request(ChangeSpeed(3), no_gps).allowed
+
+
+def test_takeoff_still_needs_gps() -> None:
+    gate, _ = guided_gate()
+    on_ground_no_gps = snap("GUIDED", landed="yerde", gps=Gps(0, 0), ekf_flags=FLOW_FLAGS)
+
+    decision = gate.request(Takeoff(10), on_ground_no_gps)
+
+    assert not decision.allowed and "konum hazır değil" in decision.reason
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        FLOW_FLAGS & ~8,  # göreli yatay konum yok
+        FLOW_FLAGS & ~2,  # yatay hız yok
+        FLOW_FLAGS & ~32,  # dikey konum yok
+        FLOW_FLAGS | 128,  # sabit konum modu
+        FLOW_FLAGS | 1024,  # EKF başlamamış
+    ],
+)
+def test_target_is_refused_when_the_estimate_is_not_good_enough(flags: int) -> None:
+    gate, _ = guided_gate(landed="havada")
+
+    decision = gate.request(TARGET, snap("GUIDED", gps=Gps(0, 0), ekf_flags=flags))
+
+    assert not decision.allowed and "konum hazır değil" in decision.reason
+
+
+def test_preflight_still_needs_gps() -> None:
+    gate, _ = gate_with(snap(landed="yerde"))
+
+    problems = gate.preflight(snap(landed="yerde", gps=Gps(0, 0), ekf_flags=FLOW_FLAGS))
+
+    assert "konum hazır değil" in problems

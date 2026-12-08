@@ -174,12 +174,16 @@ class SafetyGate:
         problem = self._range("irtifa", command.altitude_m, self._config.max_altitude_m)
         if problem is not None:
             return problem
-        if not snapshot.position_ready:
-            return "konum hazır değil"
         if isinstance(command, Takeoff):
+            if not snapshot.position_ready:
+                return "konum hazır değil"
             return None if snapshot.landed == ON_GROUND else "kalkış yalnız yerden"
         if snapshot.landed != IN_AIR:
             return "hedef yalnız havadayken"
+        # Havada GPS kesilirse (Aşama 7, kullanıcı onayı 08.12) EKF'nin göreli konumu yeterli:
+        # kaynağı kart üstü Lua betiği akışa geçirir. Kalkış yine 3B GPS ister.
+        if not (snapshot.position_ready or snapshot.relative_navigation_ready):
+            return "konum hazır değil (GPS'li ya da göreli konum tahmini yok)"
         battery = self._battery_problem(snapshot)
         return battery[0] if battery else None
 

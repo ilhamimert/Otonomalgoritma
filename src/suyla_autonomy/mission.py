@@ -138,11 +138,12 @@ def check_plan(
             f"mission.takeoff_altitude_m ({mission.takeoff_altitude_m:g}) "
             f"safety.max_altitude_m ({safety.max_altitude_m:g}) değerini aşıyor"
         )
-    if mission.speed_m_s > safety.max_speed_m_s:
-        problems.append(
-            f"mission.speed_m_s ({mission.speed_m_s:g}) "
-            f"safety.max_speed_m_s ({safety.max_speed_m_s:g}) değerini aşıyor"
-        )
+    for name, speed in (("mission.speed_m_s", mission.speed_m_s), ("rota hızı", route.speed_m_s)):
+        if speed is not None and speed > safety.max_speed_m_s:
+            problems.append(
+                f"{name} ({speed:g}) safety.max_speed_m_s "
+                f"({safety.max_speed_m_s:g}) değerini aşıyor"
+            )
     for number, point in enumerate(route.waypoints, start=1):
         if not 0 < point.altitude_m <= safety.max_altitude_m:
             problems.append(
@@ -252,6 +253,29 @@ class Mission:
         logger.info("Tespit noktasına dönülüyor: %.7f, %.7f", lat, lon)
         self._set_phase(Phase.REVISIT, now)
         return True
+
+    @property
+    def target_index(self) -> int:
+        """Gidilen (ya da beklenen) rota noktasının sırası."""
+        return self._index
+
+    def replace_route(self, route: Route, now: float) -> bool:
+        """Rota gezilirken kalan rotayı değiştirir (Aşama 7: GPS kaybında yeniden plan).
+
+        Yalnız rota aşamalarında kabul edilir; yeni rotanın ilk noktasına gidilerek devam edilir.
+        """
+        if self.finished or self.phase not in ROUTE_PHASES or not route.waypoints:
+            return False
+        logger.info("Rota değişti: %s", route.description)
+        self.route = route
+        self._index = 0
+        self._set_phase(Phase.GOTO, now)
+        return True
+
+    def land(self, reason: str, snapshot: Snapshot, now: float) -> None:
+        """Dışarıdan iniş isteği (ör. GPS'siz süre doldu): görev LAND ile biter."""
+        if not self.finished:
+            self._fail(reason, snapshot, now)
 
     def resume(self, now: float) -> bool:
         """Tespit noktası sapmasını bitirip taramaya döner; sapmada değilse False."""
@@ -384,7 +408,10 @@ class Mission:
         home = self._home
         if home is None:
             return
-        target = PositionTarget(home.lat, home.lon, self._config.takeoff_altitude_m)
+        altitude = self.route.return_altitude_m
+        if altitude is None:
+            altitude = self._config.takeoff_altitude_m
+        target = PositionTarget(home.lat, home.lon, altitude)
         if self._fly(target, snapshot, now):
             logger.info("Kalkış noktasına varıldı; iniliyor")
             self._set_phase(Phase.LANDING, now)
@@ -418,12 +445,18 @@ class Mission:
             # ArduPilot'un varsayılanına döndürür; önce gönderilen hız komutu etkisiz kalır.
             accepted = self._send(target, snapshot, now)
             if accepted and self._speed_due:
-                speed = ChangeSpeed(self._config.speed_m_s)
+                speed = ChangeSpeed(self._speed())
                 self._speed_due = not self._send(speed, snapshot, now)
         close = distance_m(position.lat, position.lon, target.lat, target.lon)
         high = abs(position.altitude_m - target.altitude_m)
         radius = self._config.arrival_radius_m if radius_m is None else radius_m
         return close <= radius and high <= self._config.altitude_tolerance_m
+
+    def _speed(self) -> float:
+        """Rota noktalarına giderken rotanın hızı (tarama), eve dönüşte ve sapmada ayardaki hız."""
+        if self.phase is Phase.GOTO and self.route.speed_m_s is not None:
+            return self.route.speed_m_s
+        return self._config.speed_m_s
 
     def _send(self, command: Command, snapshot: Snapshot, now: float) -> bool:
         """Komutu kapıdan geçirir; reddedilme uzun sürerse görevi bitirir."""

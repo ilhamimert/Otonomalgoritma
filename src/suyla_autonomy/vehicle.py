@@ -35,12 +35,16 @@ GPS_3D_FIX = 3
 # EKF_STATUS_REPORT bayrakları
 EKF_ATTITUDE = 1
 EKF_VELOCITY_HORIZ = 2
+EKF_POS_HORIZ_REL = 8
 EKF_POS_HORIZ_ABS = 16
 EKF_POS_VERT_ABS = 32
 EKF_CONST_POS_MODE = 128
 EKF_UNINITIALIZED = 1024
 EKF_REQUIRED = EKF_ATTITUDE | EKF_VELOCITY_HORIZ | EKF_POS_HORIZ_ABS | EKF_POS_VERT_ABS
 EKF_BLOCKING = EKF_CONST_POS_MODE | EKF_UNINITIALIZED
+# GPS'siz (optik akış, Aşama 7): EKF mutlak yatay konumu bırakır, göreli konumla sürer (SITL'de
+# 08.12.2026 görüldü: GPS'li 895, akışla 367).
+EKF_RELATIVE_REQUIRED = EKF_ATTITUDE | EKF_VELOCITY_HORIZ | EKF_POS_HORIZ_REL | EKF_POS_VERT_ABS
 UNKNOWN_VOLTAGE = 65_535
 MM_PER_M = 1000.0
 MV_PER_V = 1000.0
@@ -100,6 +104,15 @@ class Snapshot:
             and flags & EKF_REQUIRED == EKF_REQUIRED
             and not flags & EKF_BLOCKING
         )
+
+    @property
+    def relative_navigation_ready(self) -> bool:
+        """Havada GPS'siz sürüş için yeterli: EKF göreli konum, yatay hız, tutum ve dikey konumu
+        geçerli sayıyor, sabit konum modunda değil. Kalkışa yetmez (`position_ready` gerekir)."""
+        if self.ekf_flags is None or self.position is None:
+            return False
+        flags = self.ekf_flags
+        return flags & EKF_RELATIVE_REQUIRED == EKF_RELATIVE_REQUIRED and not flags & EKF_BLOCKING
 
 
 class VehicleState:

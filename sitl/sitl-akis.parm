@@ -1,0 +1,19 @@
+# Aşama 7 (yalnız simülasyon): optik akış + lidar ile GPS'siz konum. baslat.ps1 -Akis ile yüklenir.
+# Gerçek MTF-01P ayarları (FLOW_TYPE, RNGFND1_TYPE, menzil) sensör belgesinden ayrıca doğrulanacak.
+#
+# Simülasyon sensörleri
+SIM_FLOW_ENABLE 1      # simülasyon optik akış sensörü
+FLOW_TYPE 10           # 10 = SITL akış sensörü (gerçek kartta MTF-01P'nin türü)
+RNGFND1_TYPE 100       # 100 = SITL lidar (gerçek kartta MTF-01P'nin türü)
+RNGFND1_ORIENT 25      # aşağı bakar
+RNGFND1_MAX 7          # metre; MTF-01P menzili belgeden doğrulanmadı
+#
+# EKF3 kaynak seti 2 (Lua betiği GPS bozulunca buna geçer). Set 1 GPS olarak kalır.
+EK3_SRC2_POSXY 0       # yatay konum kaynağı yok: konum hızdan birikir
+EK3_SRC2_VELXY 5       # yatay hız: optik akış
+EK3_SRC2_POSZ 1        # yükseklik: barometre
+EK3_SRC2_VELZ 0        # dikey hız kaynağı yok
+EK3_SRC2_YAW 1         # yön: pusula
+#
+# Kart üstü betik: lua/kaynak_gecisi.lua (baslat.ps1 -Akis onu calisma\scripts'e kopyalar)
+SCR_ENABLE 1

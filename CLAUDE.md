@@ -10,11 +10,11 @@ SUYLA **sivil** bir mikro helikopterdir (tek rotorlu, ArduPilot Heli). Bu bölü
 kendi başına yürütmesini sağlayan yazılımdır: kalkış, rota, alan tarama, görüntü işlemeden gelen
 tespitlere tepki, eve dönüş, iniş. GPS'li ve GPS'siz uçuş hedeflenir.
 
-**Durum (05.12.2026):** Parçalar elde değil. Aşama 1-5 simülatörde tamamlandı (salt okunur görev
+**Durum (08.12.2026):** Parçalar elde değil. Aşama 1-7 simülatörde tamamlandı: salt okunur görev
 yazılımı, komut beyaz listesi, güvenlik ayarları ve failsafe testleri, GUIDED'da kalkış-rota-eve
-dönüş-iniş, alan tarama). Aşama 6 (görüntü işlemeyle birleşme) simülatörde sahte ve kayıtlı
-tespitlerle sınandı; plan ve sonuçlar `docs/asama-6-plani.md`. Bütün geliştirme simülasyonda
-(ArduPilot SITL) yapılır.
+dönüş-iniş, alan tarama, görüntü işlemeyle birleşme (`docs/asama-6-plani.md`), GPS'siz uçuş
+(kart üstü Lua kaynak geçişi, GPS kaybında görevin kendi kararı; `docs/asama-7-plani.md`).
+Bütün geliştirme simülasyonda (ArduPilot SITL) yapılır.
 Simülasyonda geçen hiçbir şey gerçek uçuşta çalışıyor sayılmaz.
 
 ## 2. Mimari
@@ -192,8 +192,10 @@ parçası alınmaz.
 
 Depo kökü `otonom-ucus/` (GitHub: `Otonomalgoritma`). Aşağıdaki listede olmayan Aşama 5-6
 dosyaları: `scan_file`, `preview` (görev dosyası ve önizleme), `detection_filter`, `questions`,
-`operator_desk` (tespit süzgeci, operatör soruları, terminal ve kayıt); araçlarda `sahte_tespit`
-(yalnız simülasyon), `sanal_kamera`, `gazebo_*`, `tespit_puanla`.
+`operator_desk` (tespit süzgeci, operatör soruları, terminal ve kayıt), `gps_loss`, `scan_replan`
+(Aşama 7: GPS kaybında karar ve kalan alanın planı); araçlarda `sahte_tespit`, `canli_kamera`,
+`akis_olc` (yalnız simülasyon), `sanal_kamera`, `gazebo_*`, `tespit_puanla`; kart üstü betik
+`lua/kaynak_gecisi.lua`, simülasyon akış ayarları `sitl/sitl-akis.parm`.
 
 ```text
 otonom-ucus/
