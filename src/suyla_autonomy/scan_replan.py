@@ -29,7 +29,7 @@ class ScanReplanner:
     def route(self, area: ScanArea) -> Route:
         """Alanın tarama rotası; alan ve plan yeniden planlama için saklanır."""
         self.area, self.plan = area, plan_scan(area)
-        return self._to_route(self.plan, self._name)
+        return self._to_route(self.plan, self._name, self._config.mission.scan_speed_m_s)
 
     def __call__(self, target_index: int, position: Position, home: Position) -> Route | None:
         """Kalan alanın alçak rotası; kurulmuş plan yoksa ya da planlanamazsa None."""
@@ -47,12 +47,11 @@ class ScanReplanner:
             altitude,
             view,
         )
-        return self._to_route(rest, f"{self._name}-gpssiz")
+        return self._to_route(rest, f"{self._name}-gpssiz", self._config.gps_loss.speed_m_s)
 
-    def _to_route(self, plan: ScanPlan, name: str) -> Route:
-        mission = self._config.mission
+    def _to_route(self, plan: ScanPlan, name: str, speed_m_s: float) -> Route:
         return replace(
             plan.to_route(name),
-            arrival_radius_m=mission.scan_arrival_radius_m,
-            speed_m_s=mission.scan_speed_m_s,
+            arrival_radius_m=self._config.mission.scan_arrival_radius_m,
+            speed_m_s=speed_m_s,
         )

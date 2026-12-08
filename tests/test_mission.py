@@ -705,7 +705,7 @@ def test_route_faster_than_the_safety_limit_is_rejected() -> None:
 
 def test_scan_settings_have_pilot_friendly_defaults() -> None:
     config = parse_config({}).mission
-    assert (config.scan_speed_m_s, config.scan_arrival_radius_m) == (4.0, 3.0)
+    assert (config.scan_speed_m_s, config.scan_arrival_radius_m) == (3.8, 3.0)
     with pytest.raises(ConfigError, match="scan_speed_m_s"):
         parse_config({"mission": {"scan_speed_m_s": 0}})
 

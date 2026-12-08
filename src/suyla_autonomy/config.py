@@ -135,8 +135,8 @@ class MissionConfig:
     # uçuş yönünde de gördüğü için şerit sonu yine görülür (Aşama 5 varsayımı: 10 m'de 5 m ileri).
     scan_arrival_radius_m: float = 3.0
     # Yalnız tarama şeritleri; pil için (kullanıcı kararı 08.12: 4,5). 4,5'te dönüşlerde gerçek hız
-    # 5,48 m/sn'ye çıktı (güvenlik sınırı 5), bu yüzden 4,0.
-    scan_speed_m_s: float = 4.0
+    # 5,48 m/sn'ye çıktı (güvenlik sınırı 5); 4,0'da 5,04'e (SITL 08.12), bu yüzden 3,8.
+    scan_speed_m_s: float = 3.8
     altitude_tolerance_m: float = 1.0
     speed_m_s: float = 3.0
     hold_s: float = 5.0  # her noktada bekleme
@@ -217,10 +217,17 @@ class GpsLossConfig:
     # GPS'siz en fazla süre; dolunca iniş (konum hatası yolla birikir). SITL 08.12: kullanıcının
     # alanında kalan 16 şerit ~380 sn sürdü, 414 sn'de sapma en çok 2,8 m. Gerçek zeminde artar.
     max_s: float = 420.0
+    # GPS'siz şeritlerde hız. SITL 08.12: 3,0'da taşma 1,76 -> 1,63 m (fark küçük) ama kalan alan
+    # max_s içinde bitmedi, tarlada inildi; bu yüzden tarama hızıyla aynı.
+    speed_m_s: float = 3.8
 
     def __post_init__(self) -> None:
         _positive(
-            "gps_loss", altitude_m=self.altitude_m, confirm_s=self.confirm_s, max_s=self.max_s
+            "gps_loss",
+            altitude_m=self.altitude_m,
+            confirm_s=self.confirm_s,
+            max_s=self.max_s,
+            speed_m_s=self.speed_m_s,
         )
         if self.confirm_s >= self.max_s:
             raise ConfigError("gps_loss.confirm_s, gps_loss.max_s'den kısa olmalı")

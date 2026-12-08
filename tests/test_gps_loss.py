@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from suyla_autonomy.config import AppConfig, ConfigError, GpsLossConfig, parse_config
@@ -130,8 +132,8 @@ def test_gps_coming_back_resets_the_timer_and_does_not_replan_again() -> None:
 
 
 def test_gps_loss_settings_are_validated() -> None:
-    assert parse_config({}).gps_loss == GpsLossConfig(6.0, 2.0, 420.0)
-    for raw in ({"altitude_m": 0}, {"confirm_s": 0}, {"confirm_s": 500}):
+    assert parse_config({}).gps_loss == GpsLossConfig(6.0, 2.0, 420.0, 3.8)
+    for raw in ({"altitude_m": 0}, {"confirm_s": 0}, {"confirm_s": 500}, {"speed_m_s": 0}):
         with pytest.raises(ConfigError, match="gps_loss"):
             parse_config({"gps_loss": raw})
 
@@ -153,7 +155,11 @@ def test_replanner_lowers_and_narrows_the_rest_of_the_scan() -> None:
 
     assert rest is not None and rest.name == "alan-gpssiz"
     assert {w.altitude_m for w in rest.waypoints} == {config.gps_loss.altitude_m}
-    assert rest.speed_m_s == config.mission.scan_speed_m_s
+    assert first.speed_m_s == config.mission.scan_speed_m_s
+    assert rest.speed_m_s == config.gps_loss.speed_m_s
+    slow = ScanReplanner("alan", replace(config, gps_loss=GpsLossConfig(speed_m_s=3.0)))
+    slow.route(area)
+    assert (slow_rest := slow(5, here, HOME)) is not None and slow_rest.speed_m_s == 3.0
     assert rest.arrival_radius_m == config.mission.scan_arrival_radius_m
     assert len(rest.waypoints) > len(first.waypoints) - 4  # daha sık şeritler
 

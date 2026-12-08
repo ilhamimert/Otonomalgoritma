@@ -17,8 +17,11 @@ from pathlib import Path
 from typing import Any
 
 import akis_olc as ao
+import kapsama as kp
 import pytest
 import sanal_kumanda as sk
+
+from suyla_autonomy.scan_file import load_source, to_metres
 
 pytestmark = pytest.mark.sitl
 
@@ -167,6 +170,17 @@ SCAN_LIMIT_S = 900.0
 MissionStarter = Callable[..., tuple["subprocess.Popen[bytes]", Path]]
 
 
+def scan_track(
+    samples: list[ao.Sample], home: tuple[float, float]
+) -> list[tuple[float, float, float]]:
+    """Gerçek iz (simülatör konumu), evden metre olarak; irtifa EKF'nin göreli irtifası."""
+    return [
+        (*to_metres(home, (s.true_lat, s.true_lon)), s.altitude_m)
+        for s in samples
+        if s.true_lat is not None and s.true_lon is not None and s.altitude_m is not None
+    ]
+
+
 def early_failsafe(log: str) -> bool:
     """EKF failsafe görevin kendi inişinden önce mi geldi? Yere birkaç santim kala akış ve lidar
     ölçemez; görevin başlattığı inişin sonundaki failsafe iletisi zararsızdır."""
@@ -204,6 +218,14 @@ def test_s22_gps_loss_during_the_scan_descends_replans_and_lands_safely(
     errors = probe.errors_since(start)
     low = [s.altitude_m for s in probe.samples[start:] if s.altitude_m is not None]
     tx.set_sim_param("SIM_GPS1_ENABLE", GPS_ON)
+    home = next(
+        (x.true_lat, x.true_lon)
+        for x in probe.samples
+        if x.true_lat is not None and x.true_lon is not None
+    )
+    corners = list(load_source(SCAN).area(home).corners)
+    whole = scan_track(probe.samples, home)
+    gpsless = scan_track(probe.samples[start:], home)
 
     record(
         "S22 tarama sırasında GPS kaybı",
@@ -217,6 +239,9 @@ def test_s22_gps_loss_during_the_scan_descends_replans_and_lands_safely(
             "sapma_en_buyuk_m": round(max(errors), 2) if errors else None,
             "sapma_son_m": round(errors[-1], 2) if errors else None,
             "ekf_failsafe_inisten_once": early_failsafe(text),
+            "kapsama_yuzde": round(kp.coverage_percent(whole, corners), 1),
+            "tasma_tumu_m": round(kp.overshoot_m(whole, corners), 2),
+            "tasma_gpssiz_m": round(kp.overshoot_m(gpsless, corners), 2),
         },
     )
     assert done, text[-3000:]

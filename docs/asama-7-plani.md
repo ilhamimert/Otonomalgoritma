@@ -123,3 +123,21 @@ bozulur); gerçek sapma daha büyük olacak. Kamera görüşünün irtifayla ora
 6 m doğrulaması (08.12): S20 60 sn GPS'siz bekleme sapma en çok 0,34 m; S21 20 m kare (131 m yol)
 en çok 3,31 m, son 0,69 m; ikisinde de EKF failsafe yok. S22 son koşu: görev başarıyla bitti,
 GPS'siz 414 sn, sapma en çok 2,3 m, inişte 1,4 m.
+
+## Kenar taşması ve hız denemesi (08.12.2026, yalnız simülatörde)
+
+Ölçüm `tools/kapsama.py` ile simülatörün gerçek izinden: kapsama = alanın görülen yüzdesi (görüş
+genişliği irtifaya eşit varsayılır), taşma = alana ilk girişten son çıkışa kadar sınırın en çok ne
+kadar dışına çıkıldığı. S22 artık bu iki değeri `logs/sitl-sonuclari.jsonl`'a yazar.
+
+| GPS'siz hız | Kapsama | Taşma | En büyük sapma | Sonuç |
+| --- | --- | --- | --- | --- |
+| 4,0 m/sn | %100 | 1,76 m | 1,84 m | görev bitti, eve dönüldü |
+| 3,0 m/sn | %100 | 1,63 m | 1,71 m | 420 sn sınırı doldu, alanda inildi |
+| 3,8 m/sn | %100 | 2,64 m | 2,94 m | görev bitti, eve dönüldü |
+
+Sonuç: taşmayı hız değil, optik akışın biriken konum hatası belirliyor (taşma her koşuda sapmaya
+yakın; aynı ayarla koşudan koşuya 1,8-3,8 m değişiyor). Yavaşlamak taşmayı belirgin azaltmadı ve
+kalan alanı süre sınırına sığdırmadı. `gps_loss.speed_m_s` ayarı kaldı, varsayılanı tarama
+hızıyla aynı (3,8). Ayrıca normal tarama hızı 4,0'dan 3,8'e indi: bütün simülatör testlerinde 4,0'da
+dönüşte 5,04 m/sn görüldü (sınır 5); 3,8'de en çok 4,47 m/sn.
